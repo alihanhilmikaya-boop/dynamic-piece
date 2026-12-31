@@ -1,8 +1,8 @@
 {
-  "version": "0.5.1",
-  "file": "app-0.5.1.json.gz",
-  "size": 96057,
-  "sha256": "cd5a9b6a441364d3ca44cd467e4d908a42905f4f231ff2c61925cb9e26b1be10",
+  "version": "0.5.2",
+  "file": "app-0.5.2.json.gz",
+  "size": 96350,
+  "sha256": "a0c116fe37ba7fd3bb372728be82eebcdf9c385089fe76b67bfdaa87562a238d",
   "notes": "Yeni süre tasarımı",
   "minEngine": 45
 }

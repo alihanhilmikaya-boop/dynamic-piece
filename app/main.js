@@ -105,12 +105,12 @@ function trackCursor() {
   const p = screen.getCursorScreenPoint(), b = island.getBounds();
   const x = p.x - b.x, y = p.y - b.y;
   const now = x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h;
-  if (now === inside) return;
+  if (now === inside || (!now && Date.now() < grabUntil)) return;
   inside = now; applyMouse();
   island.webContents.send('hover', now);
 }
 // Gizliyken üst kenar yalnızca izlenir, tıklamalar alttaki uygulamaya geçmeye devam eder
-let ignoring = true;
+let ignoring = true, grabUntil = 0;
 function applyMouse() {
   const ig = !inside || !!hit.pass;
   if (ig !== ignoring) { ignoring = ig; island.setIgnoreMouseEvents(ig); }
@@ -557,6 +557,7 @@ ipcMain.on('ready', e => {
   sendApps();
 });
 ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });
+ipcMain.on('grab', (_, on) => { grabUntil = on ? Date.now() + 15000 : 0; });
 ipcMain.on('keys', (_, on) => setKeys(!!on && island.isVisible()));
 ipcMain.on('media', (_, cmd, arg) => {
   if (['toggle', 'next', 'prev'].includes(cmd)) tell(cmd);

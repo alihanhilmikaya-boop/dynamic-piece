@@ -70,6 +70,8 @@ dp.on('hover', on => {
 dp.on('peek', () => { open('home'); st.hold = Date.now() + 2200; leave(); });
 dp.on('foreground', f => { st.fg = f; layout(); });
 dp.on('overlay', on => { st.overlay = on; if (on) { st.hover = false; close(); } });
+// Bir şeyi tutarken fare çentiğin dışına taşsa da tutma sürer
+for (const [t, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) addEventListener(t, () => dp.send('grab', on), true);
 addEventListener('mousedown', () => { if (!st.open) open(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 
@@ -321,7 +323,9 @@ class Wheel {
     let d = null; w.onpointerdown = e => { if (e.button) return; w.setPointerCapture(e.pointerId); d = { y: e.clientY, from: this.p.v, v: 0, ly: e.clientY, lt: e.timeStamp, moved: false }; };
     w.onpointermove = e => { if (!d) return; const dt = Math.max(1, e.timeStamp - d.lt); d.v = d.v * .5 + (e.clientY - d.ly) / dt * .5; d.ly = e.clientY; d.lt = e.timeStamp; if (Math.abs(e.clientY - d.y) > 3) d.moved = true; if (d.moved) { this.p.v = this.p.to = d.from - (e.clientY - d.y) / 34; this.p.s = 0; this.draw(); } };
     w.onpointerup = e => { if (!d) return; const q = d; d = null; if (!q.moved) { const r = w.getBoundingClientRect(); return this.go(Math.round(this.p.to) + Math.round((e.clientY - r.top - 71) / 32)); } if (e.timeStamp - q.lt > 60) q.v = 0; this.p.s = -q.v * 1000 / 34; this.go(Math.round(this.p.v - q.v * 190 / 34)); };
-    w.onpointercancel = () => { d = null; this.go(Math.round(this.p.v)); };
+    // Bırakma anı kaçsa bile teker iki sayının arasında kalmaz
+    const drop = () => { if (!d) return; d = null; this.go(Math.round(this.p.v)); };
+    w.onpointercancel = w.onlostpointercapture = drop; addEventListener('pointerup', drop); addEventListener('pointermove', e => { if (!e.buttons) drop(); });
     w.onkeydown = e => { const n = { ArrowUp: -1, ArrowDown: 1, PageUp: -5, PageDown: 5 }[e.key]; if (n) { e.preventDefault(); this.go(Math.round(this.p.to) + n); } else if (e.key === 'Enter') $('#tGo').click(); };
     this.draw();
   }
