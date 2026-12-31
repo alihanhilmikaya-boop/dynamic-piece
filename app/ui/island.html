@@ -1,0 +1,60 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<title>Dynamic Piece</title><link rel="stylesheet" href="island.css"></head>
+<body>
+<svg id="shape" width="860" height="380" aria-hidden="true"><path id="body" fill="#000"/></svg>
+<main id="clip">
+  <section id="live" aria-hidden="true">
+    <div class="live-left"><img id="liveCover" alt=""><svg id="liveTray" viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg></div>
+    <div class="live-right"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveCount"></span></div>
+  </section>
+  <section id="full">
+    <header>
+      <nav role="tablist">
+        <button role="tab" data-view="home"><svg viewBox="0 0 24 24"><path d="M4.5 10.6 12 4.4l7.5 6.2v7a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2zM9.7 19.4v-5h4.6v5"/></svg><span>Ana</span></button>
+        <button role="tab" data-view="files"><svg viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg><span>Raf</span></button>
+        <button role="tab" data-view="clips"><svg viewBox="0 0 24 24"><path d="M9 5.5H7.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-10a2 2 0 0 0-2-2H15M9 4.2h6v3H9zM9 11.5h6M9 15h4"/></svg><span>Pano</span></button>
+      </nav>
+      <button class="icon" id="gear" data-view="settings" aria-label="Ayarlar"><svg viewBox="0 0 24 24"><path d="M4.5 8h8M17.5 8h2M4.5 16h2M11.5 16h8"/><circle cx="15" cy="8" r="2.4"/><circle cx="9" cy="16" r="2.4"/></svg></button>
+      <div id="toast" role="status"><span></span><button>Geri al</button></div>
+    </header>
+
+    <div class="view" id="home">
+      <div id="media">
+        <div id="cover"><svg viewBox="0 0 24 24"><path d="M9 17.5V6.2l10-2v11.3"/><circle cx="6.7" cy="17.5" r="2.3"/><circle cx="16.7" cy="15.5" r="2.3"/></svg><img alt=""></div>
+        <div class="info">
+          <div class="title" id="title"></div><div class="artist" id="artist"></div>
+          <div id="seek"><div class="track"><i></i></div><div class="times"><span></span><span></span></div></div>
+          <div class="controls">
+            <button id="prev" aria-label="Önceki"><svg viewBox="0 0 28 20"><path d="M14 2.6v14.8a.9.9 0 0 1-1.4.7L2 10.7a.9.9 0 0 1 0-1.4l10.600-7.400a.9.9 0 0 1 1.400.7zM26.500 2.600v14.800a.9.9 0 0 1-1.400.7L14.500 10.700a.9.9 0 0 1 0-1.400l10.600-7.400a.9.9 0 0 1 1.400.7z"/></svg></button>
+            <button id="play" aria-label="Oynat veya duraklat"><svg class="i-play" viewBox="0 0 24 24"><path d="M6 3.900v16.200a1.200 1.200 0 0 0 1.800 1l13.600-8.100a1.200 1.200 0 0 0 0-2L7.800 2.900A1.200 1.200 0 0 0 6 3.900z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><rect x="5" y="3" width="5" height="18" rx="1.400"/><rect x="14" y="3" width="5" height="18" rx="1.400"/></svg></button>
+            <button id="next" aria-label="Sonraki"><svg viewBox="0 0 28 20"><g transform="matrix(-1 0 0 1 28 0)"><path d="M14 2.600v14.800a.9.9 0 0 1-1.400.7L2 10.700a.9.9 0 0 1 0-1.400l10.600-7.400a.9.9 0 0 1 1.400.7zM26.500 2.600v14.800a.9.9 0 0 1-1.400.7L14.500 10.700a.9.9 0 0 1 0-1.400l10.600-7.400a.9.9 0 0 1 1.400.7z"/></g></svg></button>
+          </div>
+        </div>
+      </div>
+      <button id="appsBtn"><span class="minis"></span><span class="cap">Uygulamalar</span></button>
+    </div>
+
+    <div class="view" id="files">
+      <div id="shelf"><div class="rail"></div><div class="empty"><b>Dosyalarını buraya bırak</b><span>İşin bitene kadar burada dursun, sonra istediğin yere sürükle.</span></div></div>
+      <div id="bin">
+        <button id="binOpen" aria-label="Çöp kovasını aç"></button>
+        <div class="art">
+          <svg class="lid" viewBox="0 0 72 72"><path d="M16.500 21.500h39M29 21.500v-2.800a4.200 4.200 0 0 1 4.200-4.200h5.600a4.200 4.200 0 0 1 4.200 4.200v2.800"/></svg>
+          <div class="ghosts"></div>
+          <svg class="can" viewBox="0 0 72 72"><path class="body" d="M20.300 21.500l2.200 31.900a5.200 5.200 0 0 0 5.200 4.800h16.600a5.200 5.200 0 0 0 5.200-4.800l2.200-31.900"/><path class="ribs" d="M29.700 30.500l.9 18.500M36 30.500v18.500M42.300 30.500l-.9 18.500"/></svg>
+        </div>
+        <div class="bn">Çöp kovası</div><div class="bs"></div>
+        <button id="binEmpty">Boşalt</button>
+      </div>
+    </div>
+    <div class="view" id="clips"><div class="rail"></div></div>
+    <div class="view" id="settings">
+      <label><span>Bilgisayar açılınca başlat</span><input type="checkbox" data-key="autostart"></label>
+      <label><span>Masaüstü simgelerini gizle</span><input type="checkbox" data-key="hideIcons"></label>
+      <label><span>Uygulamadayken yukarı saklan</span><input type="checkbox" data-key="autoHide"></label>
+      <div class="foot"><div id="upd"><span id="ver"></span><button id="updBtn"><i></i><b></b></button></div><button id="quit">Dynamic Piece’i kapat</button></div>
+    </div>
+  </section>
+</main>
+<script src="spring.js"></script><script src="island.js"></script></body></html>

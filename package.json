@@ -1,0 +1,1 @@
+{ "name": "dynamic-piece-build", "private": true, "devDependencies": { "electron": "45.8.3", "resedit": "*" } }

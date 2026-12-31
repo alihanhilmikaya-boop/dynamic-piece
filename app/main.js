@@ -1,0 +1,427 @@
+'use strict';
+const { app, BrowserWindow, screen, ipcMain, clipboard, ClipboardItem, nativeImage, shell, session, globalShortcut } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const updater = require('./updater');
+
+const WIN = process.platform === 'win32';
+const W = 860, H = 380; // çentiğin penceresi; görünen şekil bunun içinde
+
+app.setName('Dynamic Piece');
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(start);
+
+let island, overlay, helper, quitting = false;
+let hit = { x: 0, y: 0, w: 0, h: 0 }, inside = false, overlayOpen = false, foreground = 'desktop';
+let appItems = [];
+const iconCache = new Map();   // yol -> data URL
+const iconWaiting = new Map(); // id -> yol
+let nextId = 1;
+
+// ---------- Kayıt ----------
+const dataDir = () => app.getPath('userData');
+const store = { settings: { hideIcons: true, autoHide: true }, shelf: [], clips: [] };
+
+function log(...a) {
+  try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
+}
+function load() {
+  fs.mkdirSync(path.join(dataDir(), 'clips'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir(), 'dropped'), { recursive: true });
+  try { if (fs.statSync(path.join(dataDir(), 'log.txt')).size > 500000) fs.unlinkSync(path.join(dataDir(), 'log.txt')); } catch {}
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(dataDir(), 'data.json'), 'utf8'));
+    for (const k in store.settings) if (d.settings && typeof d.settings[k] === 'boolean') store.settings[k] = d.settings[k];
+    if (Array.isArray(d.shelf)) store.shelf = d.shelf;
+    if (Array.isArray(d.clips)) store.clips = d.clips;
+  } catch {}
+}
+function save() {
+  const file = path.join(dataDir(), 'data.json');
+  try { fs.writeFileSync(file + '.tmp', JSON.stringify(store)); fs.renameSync(file + '.tmp', file); }
+  catch (e) { log('save', e.message); }
+}
+
+// ---------- Pencereler ----------
+function makeWindow(opts, page) {
+  const w = new BrowserWindow({
+    frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, skipTaskbar: true, show: false, hasShadow: false, backgroundColor: '#00000000',
+    title: 'Dynamic Piece', ...(WIN ? { type: 'toolbar' } : {}), ...opts,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false }
+  });
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.on('will-navigate', e => e.preventDefault());
+  w.webContents.on('render-process-gone', (_, d) => { log('renderer', d.reason); if (!quitting) w.reload(); });
+  w.on('close', e => { if (!quitting) e.preventDefault(); });
+  w.loadFile(path.join(__dirname, 'ui', page));
+  return w;
+}
+
+function place() {
+  const d = screen.getPrimaryDisplay();
+  island.setBounds({ x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y, width: W, height: H });
+  const a = d.workArea;
+  // 1 piksel kısa: Windows bunu tam ekran uygulama sanmasın
+  overlay.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height - 1 });
+}
+
+function start() {
+  load();
+  session.defaultSession.setSpellCheckerEnabled(false);
+  island = makeWindow({ width: W, height: H }, 'island.html');
+  overlay = makeWindow({ width: 800, height: 600 }, 'apps.html');
+  island.setAlwaysOnTop(true, 'screen-saver');
+  overlay.setAlwaysOnTop(true, 'floating');
+  island.setIgnoreMouseEvents(true);
+  place();
+  island.once('ready-to-show', () => { island.showInactive(); setTimeout(() => island.webContents.send('peek'), 900); });
+  for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, place);
+  overlay.on('blur', () => { if (overlayOpen) closeOverlay(); });
+  app.on('second-instance', () => island.webContents.send('peek'));
+  updater.init({ log, notify: s => island.webContents.send('update', s) });
+  setTimeout(() => { if (updater.confirm()) { island.webContents.send('peek'); island.webContents.send('updated', updater.VERSION); } }, 5000);
+  startHelper();
+  readApps();
+  setInterval(trackCursor, 33);
+  // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
+  setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
+}
+
+// İmleci buradan izliyoruz: şeklin dışındaki her tıklama alttaki pencereye geçer,
+// dosya sürüklerken de çalışır.
+function trackCursor() {
+  if (!island.isVisible()) return;
+  const p = screen.getCursorScreenPoint(), b = island.getBounds();
+  const x = p.x - b.x, y = p.y - b.y;
+  const now = x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h;
+  if (now === inside) return;
+  inside = now; applyMouse();
+  island.webContents.send('hover', now);
+}
+// Gizliyken üst kenar yalnızca izlenir, tıklamalar alttaki uygulamaya geçmeye devam eder
+let ignoring = true;
+function applyMouse() {
+  const ig = !inside || !!hit.pass;
+  if (ig !== ignoring) { ignoring = ig; island.setIgnoreMouseEvents(ig); }
+}
+
+// Fare Dynamic Piece'in üstündeyken Ctrl+V bize gelir; ayrılınca tuş hemen geri bırakılır
+let keysOn = false, lastPaste = 0;
+function setKeys(on) {
+  if (on === keysOn) return;
+  keysOn = on;
+  if (!on) return globalShortcut.unregister('CommandOrControl+V');
+  const ok = globalShortcut.register('CommandOrControl+V', () => {
+    if (Date.now() - lastPaste < 300) return;
+    lastPaste = Date.now(); island.webContents.send('paste');
+  });
+  if (!ok) log('ctrl+v alinamadi');
+}
+
+function setForeground(state) {
+  if (state === foreground) return;
+  foreground = state;
+  if (state === 'full' && !overlayOpen) { island.hide(); inside = false; applyMouse(); setKeys(false); island.webContents.send('hover', false); }
+  else if (!island.isVisible()) { island.showInactive(); island.setAlwaysOnTop(true, 'screen-saver'); }
+  island.webContents.send('foreground', state);
+}
+
+// ---------- Windows yardımcısı (müzik, simgeler, masaüstü) ----------
+let helperRestarts = 0;
+function startHelper() {
+  if (!WIN) return;
+  const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  helper = spawn(ps, ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'helper.ps1'), '-OwnerPid', String(process.pid)],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '';
+  helper.stdout.setEncoding('utf8');
+  helper.stdout.on('data', d => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      let m; try { m = JSON.parse(line); } catch { log('helper?', line.slice(0, 200)); continue; }
+      onHelper(m);
+    }
+  });
+  helper.stderr.on('data', d => log('helper!', String(d).trim()));
+  helper.stdin.on('error', () => {});
+  helper.on('error', e => log('helper spawn', e.message));
+  helper.on('exit', code => {
+    helper = null;
+    if (quitting) return;
+    log('helper exit', code);
+    iconWaiting.clear();
+    island.webContents.send('media', null);
+    if (helperRestarts++ < 5) setTimeout(startHelper, 2000);
+  });
+  tell('desktop', store.settings.hideIcons ? '0' : '1');
+  for (const s of store.shelf) wantIcon(s.path);
+  for (const a of appItems) wantIcon(a.path);
+}
+function tell(...parts) { if (helper) helper.stdin.write(parts.join('\t') + '\n'); }
+
+function onHelper(m) {
+  if (m.type === 'media') island.webContents.send('media', m.data);
+  else if (m.type === 'cover') island.webContents.send('cover', m.data);
+  else if (m.type === 'fg') setForeground(m.data);
+  else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
+  else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
+  else if (m.type === 'restored') { if (restoreReply) restoreReply(!!m.data); restoreReply = null; }
+  else if (m.type === 'clipfiles') { if (filesReply) filesReply(m.data); filesReply = null; }
+  else if (m.type === 'log') log('helper', m.data);
+  else if (m.type === 'icon') {
+    const p = iconWaiting.get(String(m.id)); iconWaiting.delete(String(m.id));
+    if (!p || !m.data) return;
+    iconCache.set(p, 'data:image/png;base64,' + m.data);
+    clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); }, 60);
+  }
+}
+let iconTimer;
+function wantIcon(p) {
+  if (!helper || iconCache.has(p) || [...iconWaiting.values()].includes(p)) return;
+  const id = String(nextId++);
+  iconWaiting.set(id, p);
+  tell('icon', id, p);
+}
+
+// ---------- Uygulamalar ----------
+const label = f => /\.(lnk|url)$/i.test(f) ? f.replace(/\.[^.]+$/, '') : f;
+const blank = s => !s.replace(/[\s\p{C}\u2800\u3164]/gu, '');
+
+function readApps() {
+  const dirs = [app.getPath('desktop')];
+  if (WIN) dirs.push(path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'));
+  const out = [];
+  for (const dir of dirs) {
+    let names = []; try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const n of names) {
+      if (/^(desktop\.ini|thumbs\.db)$/i.test(n) || n.startsWith('.') || n.startsWith('~$') || blank(label(n))) continue;
+      out.push({ path: path.join(dir, n), name: label(n) });
+    }
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  appItems = out;
+  for (const a of out) wantIcon(a.path);
+  sendApps();
+}
+function sendApps() {
+  const list = appItems.map(a => ({ ...a, icon: iconCache.get(a.path) || null }));
+  island.webContents.send('apps', list);
+  overlay.webContents.send('apps', list);
+}
+function openOverlay() {
+  if (overlayOpen) return closeOverlay();
+  if (Date.now() - closedAt < 400) return; // düğmeye basmak odağı alıp zaten kapattı
+  readApps();
+  overlayOpen = true;
+  overlay.show(); overlay.focus();
+  island.moveTop();
+  const ib = island.getBounds(), ob = overlay.getBounds();
+  overlay.webContents.send('open', { x: ib.x + W / 2 - ob.x, y: ib.y - ob.y + 16 });
+  island.webContents.send('overlay', true);
+}
+let closedAt = 0;
+function closeOverlay(launch) {
+  if (!overlayOpen) return;
+  overlayOpen = false; closedAt = Date.now();
+  overlay.webContents.send('close', launch || null);
+  island.webContents.send('overlay', false);
+}
+
+// ---------- Raf ----------
+const known = new Set(); // yalnızca kullanıcının koyduğu yollar açılabilir / sürüklenebilir
+function sendShelf() {
+  known.clear();
+  island.webContents.send('shelf', store.shelf.map(s => {
+    known.add(s.id);
+    return { id: s.id, name: path.basename(s.path), icon: iconCache.get(s.path) || null, missing: !fs.existsSync(s.path) };
+  }));
+}
+function addFiles(paths) {
+  for (const p of paths) {
+    if (typeof p !== 'string' || !path.isAbsolute(p) || !fs.existsSync(p)) continue;
+    if (store.shelf.some(s => s.path === p)) continue;
+    store.shelf.unshift({ id: crypto.randomUUID(), path: p });
+    wantIcon(p);
+  }
+  save(); sendShelf();
+}
+function dropOwned(p) { // yalnızca bizim kopyaladığımız dosyayı sil, kullanıcının aslına dokunma
+  if (path.dirname(p) === path.join(dataDir(), 'dropped')) fs.rm(p, { force: true }, () => {});
+}
+
+// ---------- Çöp kovası ----------
+let binCount = null, restoreReply = null;
+async function trash(paths) {
+  const done = [], failed = [];
+  for (const p of paths) {
+    if (typeof p !== 'string' || !path.isAbsolute(p) || path.parse(p).root === p || !fs.existsSync(p)) { failed.push(p); continue; }
+    try { await shell.trashItem(p); done.push(p); } catch (e) { log('trash', p, e.message); failed.push(p); }
+  }
+  store.shelf = store.shelf.filter(s => !done.includes(s.path));
+  save(); sendShelf(); tell('bin');
+  return { done, failed: failed.length };
+}
+ipcMain.handle('trash', (_, paths) => trash([].concat(paths).slice(0, 200)));
+ipcMain.handle('trash-shelf', (_, id) => { const s = store.shelf.find(s => s.id === id); return trash(s ? [s.path] : []); });
+ipcMain.handle('restore', async (_, paths) => {
+  if (!helper) return false;
+  let ok = true;
+  for (const p of paths) {
+    ok = await new Promise(done => {
+      const t = setTimeout(() => done(false), 8000);
+      restoreReply = r => { clearTimeout(t); done(r); };
+      tell('restore', p);
+    }) && ok;
+  }
+  tell('bin');
+  return ok;
+});
+ipcMain.handle('file-icon', async (_, p) => {
+  wantIcon(p);
+  for (let i = 0; helper && i < 12 && !iconCache.has(p); i++) await new Promise(r => setTimeout(r, 25));
+  return iconCache.get(p) || null;
+});
+ipcMain.on('bin-open', () => { if (WIN) spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); });
+ipcMain.on('bin-empty', () => tell('emptybin')); // onayı Windows'un kendi penceresi sorar
+
+// ---------- Pano ----------
+function sendClips() {
+  island.webContents.send('clips', store.clips.map(c => c.kind === 'image'
+    ? { id: c.id, kind: 'image', src: readImage(c.file) } : { id: c.id, kind: 'text', text: c.text.slice(0, 400) }));
+}
+function readImage(f) {
+  const img = nativeImage.createFromPath(path.join(dataDir(), 'clips', f));
+  return img.isEmpty() ? null : img.resize({ height: Math.min(240, img.getSize().height) }).toDataURL();
+}
+// Gezgin'de kopyalanan dosyaların yolları (yardımcı üzerinden)
+let filesReply = null;
+function copiedFiles() {
+  if (!helper) return Promise.resolve([]);
+  return new Promise(done => {
+    const t = setTimeout(() => done([]), 800);
+    filesReply = list => { clearTimeout(t); done([].concat(list || []).filter(p => typeof p === 'string' && fs.existsSync(p))); };
+    tell('clipfiles');
+  });
+}
+async function readClipboard() {
+  const files = await copiedFiles();
+  if (files.length) return { kind: 'file', files };
+  const text = await clipboard.readText().catch(() => '');
+  if (text.trim()) return { kind: 'text', text };
+  for (const item of await clipboard.read().catch(() => [])) {
+    const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/') && t !== 'image/svg+xml');
+    if (!type) continue;
+    const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer()));
+    if (!img.isEmpty()) return { kind: 'image', img };
+  }
+  return null;
+}
+async function peekClipboard() {
+  const c = await readClipboard();
+  if (!c) return null;
+  if (c.kind === 'file') return { kind: 'file', text: c.files.map(f => path.basename(f)).join('\n') };
+  if (c.kind === 'text') return { kind: 'text', text: c.text.slice(0, 200) };
+  return { kind: 'image', src: c.img.resize({ height: Math.min(200, c.img.getSize().height) }).toDataURL() };
+}
+function addText(text) {
+  if (typeof text !== 'string' || !text.trim()) return false;
+  store.clips = store.clips.filter(c => c.text !== text);
+  store.clips.unshift({ id: crypto.randomUUID(), kind: 'text', text });
+  trimClips(); return true;
+}
+function trimClips() {
+  for (const c of store.clips.splice(40)) if (c.file) fs.rm(path.join(dataDir(), 'clips', c.file), { force: true }, () => {});
+  save(); sendClips();
+}
+async function pinClipboard() {
+  const c = await readClipboard();
+  if (!c) return null;
+  if (c.kind === 'file') { addFiles(c.files); return 'file'; }
+  if (c.kind === 'text') { addText(c.text); return 'clip'; }
+  const id = crypto.randomUUID();
+  fs.writeFileSync(path.join(dataDir(), 'clips', id + '.png'), c.img.toPNG());
+  store.clips.unshift({ id, kind: 'image', file: id + '.png' });
+  trimClips();
+  return 'clip';
+}
+
+// ---------- Arayüzden gelenler ----------
+function sendSettings() {
+  island.webContents.send('settings', { ...store.settings, autostart: app.getLoginItemSettings().openAtLogin, version: updater.VERSION });
+  island.webContents.send('update', updater.state());
+}
+ipcMain.on('ready', e => {
+  if (e.sender === island.webContents) { sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); }
+  sendApps();
+});
+ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });
+ipcMain.on('keys', (_, on) => setKeys(!!on && island.isVisible()));
+ipcMain.on('media', (_, cmd, arg) => {
+  if (['toggle', 'next', 'prev'].includes(cmd)) tell(cmd);
+  else if (cmd === 'seek' && Number.isFinite(arg)) tell('seek', String(Math.round(arg * 1000)));
+});
+ipcMain.on('apps-toggle', openOverlay);
+ipcMain.on('apps-close', () => closeOverlay());
+ipcMain.on('apps-hidden', () => { if (!overlayOpen) overlay.hide(); });
+ipcMain.on('apps-launch', (_, p) => {
+  if (!appItems.some(a => a.path === p)) return;
+  closeOverlay(p);
+  shell.openPath(p).then(err => { if (err) log('open', p, err); });
+});
+ipcMain.on('files-add', (_, list) => addFiles(list));
+ipcMain.on('files-data', (_, name, data) => { // tarayıcıdan sürüklenen görsel gibi, diskte yolu olmayanlar
+  const safe = path.basename(String(name)).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'dosya';
+  let p = path.join(dataDir(), 'dropped', safe);
+  for (let i = 2; fs.existsSync(p); i++) p = path.join(dataDir(), 'dropped', `${path.parse(safe).name} ${i}${path.parse(safe).ext}`);
+  fs.writeFileSync(p, Buffer.from(data));
+  addFiles([p]);
+});
+ipcMain.on('files-remove', (_, id) => {
+  for (const s of store.shelf) if (id === 'all' || s.id === id) dropOwned(s.path);
+  store.shelf = id === 'all' ? [] : store.shelf.filter(s => s.id !== id);
+  save(); sendShelf();
+});
+ipcMain.on('files-open', (_, id) => { const s = store.shelf.find(s => s.id === id); if (s) shell.openPath(s.path); });
+ipcMain.on('files-drag', (e, id) => {
+  const s = store.shelf.find(s => s.id === id);
+  if (!s || !fs.existsSync(s.path)) return sendShelf();
+  const url = iconCache.get(s.path);
+  let icon = url ? nativeImage.createFromDataURL(url) : nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
+  icon = icon.resize({ width: 56 });
+  try { e.sender.startDrag({ file: s.path, icon }); } catch (err) { log('drag', err.message); }
+  e.sender.send('drag-done');
+});
+ipcMain.handle('clip-peek', peekClipboard);
+ipcMain.handle('clip-pin', pinClipboard);
+ipcMain.handle('clip-text', (_, t) => addText(t));
+ipcMain.handle('clip-copy', async (_, id) => {
+  const c = store.clips.find(c => c.id === id);
+  if (!c) return false;
+  if (c.kind === 'text') await clipboard.writeText(c.text);
+  else await clipboard.write([new ClipboardItem({ 'image/png': new Blob([fs.readFileSync(path.join(dataDir(), 'clips', c.file))], { type: 'image/png' }) })]);
+  return true;
+});
+ipcMain.on('clip-remove', (_, id) => {
+  for (const c of store.clips) if ((id === 'all' || c.id === id) && c.file) fs.rm(path.join(dataDir(), 'clips', c.file), { force: true }, () => {});
+  store.clips = id === 'all' ? [] : store.clips.filter(c => c.id !== id);
+  save(); sendClips();
+});
+ipcMain.on('setting', (_, key, val) => {
+  val = !!val;
+  if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: val });
+  else if (key in store.settings) { store.settings[key] = val; save(); }
+  if (key === 'hideIcons') tell('desktop', val ? '0' : '1');
+  sendSettings();
+});
+ipcMain.on('update-check', (_, manual) => updater.check(!!manual));
+ipcMain.on('update-install', () => updater.install());
+ipcMain.on('quit', () => app.quit());
+app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); if (helper) { try { helper.stdin.end(); } catch {} } }); // yardımcı kapanırken masaüstü simgelerini geri getirir
+app.on('window-all-closed', () => app.quit());
+process.on('uncaughtException', e => log('main', e.stack || e));
