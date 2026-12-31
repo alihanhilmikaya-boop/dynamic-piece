@@ -1,8 +1,8 @@
 {
-  "version": "0.4.0",
-  "file": "app-0.4.0.json.gz",
-  "size": 76189,
-  "sha256": "bfd4e42a2d446524adbee89ab71b26ac10730368e31b25bc120bb14177573454",
-  "notes": "Yeni uygulamalar ekranı ve tahta",
+  "version": "0.5.0",
+  "file": "app-0.5.0.json.gz",
+  "size": 92966,
+  "sha256": "b3a2b18e0ab3c75a86e56281b5eebe67b6c475417f52070c0f898b39e26c5945",
+  "notes": "Süre, ekran görüntüsü ve ses karıştırıcı",
   "minEngine": 45
 }

@@ -90,6 +90,83 @@ public static class DPNative
         return c == "CabinetWClass" || c == "ExploreWClass" || c == "Progman" || c == "WorkerW" || c == "#32770";
     }
 
+    // --- Ekran goruntusu: panoya yeni bir resim dustu ve onu bir ekran goruntusu araci koydu ---
+    static uint clipSeq; static bool clipInit; static int snapKey = int.MinValue / 2;
+    public static bool NewShot(int ownerPid)
+    {
+        if ((GetAsyncKeyState(0x2C) & 0x8001) != 0) snapKey = Environment.TickCount;
+        uint s = GetClipboardSequenceNumber();
+        if (!clipInit) { clipInit = true; clipSeq = s; return false; }
+        if (s == clipSeq) return false;
+        clipSeq = s;
+        if (!IsClipboardFormatAvailable(2) && !IsClipboardFormatAvailable(8)) return false;
+        uint pid = 0; IntPtr o = GetClipboardOwner(); if (o != IntPtr.Zero) GetWindowThreadProcessId(o, out pid);
+        if (pid == (uint)ownerPid) return false;
+        string n = pid == 0 ? "" : (Path.GetFileNameWithoutExtension(ExePath(pid)) ?? "").ToLowerInvariant();
+        foreach (string k in new string[] { "snippingtool", "screenclippinghost", "screensketch", "shellexperiencehost", "sharex", "lightshot", "greenshot", "gamebar", "nvidia overlay" }) if (n == k) return true;
+        bool html = IsClipboardFormatAvailable(RegisterClipboardFormat("HTML Format"));
+        return !html && (n == "" || n == "explorer" || unchecked(Environment.TickCount - snapKey) < 4000);
+    }
+
+    static string ExePath(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000, false, pid); if (p == IntPtr.Zero) return "";
+        try { var b = new StringBuilder(1024); int n = 1024; return QueryFullProcessImageName(p, 0, b, ref n) ? b.ToString() : ""; }
+        finally { CloseHandle(p); }
+    }
+
+    // --- Ses: ana duzey ve uygulama uygulama karistirici ---
+    static Guid none = Guid.Empty;
+    static object Activate(Type t)
+    {
+        IMMDevice d; ((IMMDeviceEnumerator)new MMDeviceEnumerator()).GetDefaultAudioEndpoint(0, 1, out d);
+        Guid id = t.GUID; object o; Marshal.ThrowExceptionForHR(d.Activate(ref id, 23, IntPtr.Zero, out o)); return o;
+    }
+    public static double[] Master()
+    {
+        var v = (IAudioEndpointVolume)Activate(typeof(IAudioEndpointVolume)); float f; bool m; v.GetMasterVolumeLevelScalar(out f); v.GetMute(out m);
+        return new double[] { Math.Round(f, 3), m ? 1 : 0 };
+    }
+    static System.Collections.Generic.List<object[]> Sessions()
+    {
+        var list = new System.Collections.Generic.List<object[]>();
+        IAudioSessionEnumerator e; ((IAudioSessionManager2)Activate(typeof(IAudioSessionManager2))).GetSessionEnumerator(out e);
+        int n; e.GetCount(out n);
+        for (int i = 0; i < n; i++)
+        {
+            object o; e.GetSession(i, out o); var c = o as IAudioSessionControl2; var v = o as ISimpleAudioVolume; if (c == null || v == null) continue;
+            int state; c.GetState(out state); if (state == 2) continue;
+            uint pid; c.GetProcessId(out pid);
+            string path = c.IsSystemSoundsSession() == 0 ? "system" : ExePath(pid);
+            if (path != "") list.Add(new object[] { path, v, state });
+        }
+        return list;
+    }
+    // Her satir: yol, ad, duzey, sessiz, su an caliyor
+    public static string[][] Mixer()
+    {
+        var seen = new System.Collections.Generic.Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (object[] s in Sessions())
+        {
+            string path = (string)s[0]; if (string.Equals(Path.GetFileName(path), "Dynamic Piece.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            string[] row; bool active = (int)s[2] == 1;
+            if (seen.TryGetValue(path, out row)) { if (active) row[4] = "1"; continue; }
+            float f; bool m; var v = (ISimpleAudioVolume)s[1]; v.GetMasterVolume(out f); v.GetMute(out m);
+            string name = "";
+            if (path == "system") name = "Sistem sesleri";
+            else { try { name = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription; } catch (Exception) { } if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileNameWithoutExtension(path); }
+            seen[path] = new string[] { path, name.Trim(), f.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), m ? "1" : "0", active ? "1" : "0" };
+        }
+        var r = new string[seen.Count][]; seen.Values.CopyTo(r, 0); return r;
+    }
+    public static void SetVolume(string id, double value, int mute)
+    {
+        float f = (float)Math.Max(0, Math.Min(1, value));
+        if (id == "master") { var v = (IAudioEndpointVolume)Activate(typeof(IAudioEndpointVolume)); if (value >= 0) v.SetMasterVolumeLevelScalar(f, ref none); if (mute >= 0) v.SetMute(mute == 1, ref none); return; }
+        foreach (object[] s in Sessions())
+            if (string.Equals((string)s[0], id, StringComparison.OrdinalIgnoreCase)) { var v = (ISimpleAudioVolume)s[1]; if (value >= 0) v.SetMasterVolume(f, ref none); if (mute >= 0) v.SetMute(mute == 1, ref none); }
+    }
+
     public static long BinCount()
     {
         var q = new RBINFO(); q.size = Marshal.SizeOf(typeof(RBINFO));
@@ -218,6 +295,41 @@ public static class DPNative
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int SHFileOperation(ref FILEOP o);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHObjectProperties(IntPtr h, uint type, string name, string page);
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDeviceEnumerator { void EnumAudioEndpoints(int flow, int mask, out IntPtr list); void GetDefaultAudioEndpoint(int flow, int role, out IMMDevice d); }
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMMDevice { [PreserveSig] int Activate(ref Guid id, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioEndpointVolume
+    {
+        void Register(IntPtr p); void Unregister(IntPtr p); void GetChannelCount(out uint n);
+        void SetMasterVolumeLevel(float db, ref Guid c); void SetMasterVolumeLevelScalar(float f, ref Guid c);
+        void GetMasterVolumeLevel(out float db); void GetMasterVolumeLevelScalar(out float f);
+        void SetChannelVolumeLevel(uint n, float db, ref Guid c); void SetChannelVolumeLevelScalar(uint n, float f, ref Guid c);
+        void GetChannelVolumeLevel(uint n, out float db); void GetChannelVolumeLevelScalar(uint n, out float f);
+        void SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); void GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
+    }
+    [ComImport, Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionManager2 { void GetAudioSessionControl(IntPtr id, int flags, out IntPtr c); void GetSimpleAudioVolume(IntPtr id, int flags, out IntPtr v); void GetSessionEnumerator(out IAudioSessionEnumerator e); }
+    [ComImport, Guid("E2F5BB11-0570-40CA-ACDD-3AA01277DEE8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionEnumerator { void GetCount(out int n); void GetSession(int i, [MarshalAs(UnmanagedType.IUnknown)] out object c); }
+    [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IAudioSessionControl2
+    {
+        void GetState(out int s); void GetDisplayName(out IntPtr s); void SetDisplayName(IntPtr s, ref Guid c); void GetIconPath(out IntPtr s); void SetIconPath(IntPtr s, ref Guid c);
+        void GetGroupingParam(out Guid g); void SetGroupingParam(ref Guid g, ref Guid c); void RegisterNotify(IntPtr p); void UnregisterNotify(IntPtr p);
+        void GetSessionIdentifier(out IntPtr s); void GetSessionInstanceIdentifier(out IntPtr s); [PreserveSig] int GetProcessId(out uint pid); [PreserveSig] int IsSystemSoundsSession();
+    }
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISimpleAudioVolume { void SetMasterVolume(float f, ref Guid c); void GetMasterVolume(out float f); void SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); void GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterClipboardFormatW")] static extern uint RegisterClipboardFormat(string n);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")] static extern bool QueryFullProcessImageName(IntPtr p, int f, StringBuilder s, ref int n);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -327,7 +439,8 @@ function Restore-Item2([string]$path) {
     $false
 }
 
-$iconsShown = $true; $lastFg = ''; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false
+$iconsShown = $true; $lastFg = ''; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''
+$inv = [Globalization.CultureInfo]::InvariantCulture
 $clock = [Diagnostics.Stopwatch]::StartNew(); $nextMedia = 0; $nextDesk = 0
 $read = $in.ReadLineAsync()
 try {
@@ -345,6 +458,8 @@ try {
                         Send 'icon' $png $a[1]
                     }
                     'bin' { $nextBin = 0 }
+                    'mixer' { $mixer = $a[1] -eq '1'; $nextMix = 0 }
+                    'setvol' { [DPNative]::SetVolume($a[1], [double]::Parse($a[2], $inv), [int]$a[3]); $nextVol = $clock.ElapsedMilliseconds + 400; $nextMix = $clock.ElapsedMilliseconds + 700 }
                     'shellop' { [DPNative]::ShellOp($a[1], $a[2], $a[3]) }
                     'runas' { [DPNative]::RunAs($a[1]) }
                     'props' { [DPNative]::Properties($a[1]) }
@@ -374,6 +489,21 @@ try {
         }
         $now = $clock.ElapsedMilliseconds
         $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
+        if ([DPNative]::NewShot($OwnerPid)) { Send 'shot' $true }
+        if ($now -ge $nextVol) {
+            $nextVol = $now + 450
+            try {
+                $v = [DPNative]::Master(); $k = "$($v[0])|$($v[1])"
+                if ($k -ne $lastVol) { $lastVol = $k; Send 'volume' @{ level = $v[0]; muted = ($v[1] -eq 1) } }
+            } catch { if ("$_" -ne $audioError) { $audioError = "$_"; Send 'log' ("ses: " + $_); Send 'volume' $null } }
+        }
+        if ($mixer -and $now -ge $nextMix) {
+            $nextMix = $now + 800
+            try {
+                $list = @(foreach ($s in [DPNative]::Mixer()) { @{ id = $s[0]; name = $s[1]; level = [double]::Parse($s[2], $inv); muted = ($s[3] -eq '1'); active = ($s[4] -eq '1') } })
+                Send 'mixer' $list
+            } catch { if ("$_" -ne $audioError) { $audioError = "$_"; Send 'log' ("karistirici: " + $_) } }
+        }
         if ([DPNative]::FileDrag()) { $dragSeen++ } else { $dragSeen = 0 }
         if (($dragSeen -ge 2) -ne $dragOn) { $dragOn = -not $dragOn; Send 'drag' $dragOn }
         if ($now -ge $nextFg) {

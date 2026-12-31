@@ -22,7 +22,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true }, shelf: [], clips: [], board: [] };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true }, shelf: [], clips: [], board: [], timer: null, shot: null };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -30,12 +30,15 @@ function log(...a) {
 function load() {
   fs.mkdirSync(path.join(dataDir(), 'clips'), { recursive: true });
   fs.mkdirSync(path.join(dataDir(), 'dropped'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir(), 'shots'), { recursive: true });
   try { if (fs.statSync(path.join(dataDir(), 'log.txt')).size > 500000) fs.unlinkSync(path.join(dataDir(), 'log.txt')); } catch {}
   try {
     const d = JSON.parse(fs.readFileSync(path.join(dataDir(), 'data.json'), 'utf8'));
     for (const k in store.settings) if (d.settings && typeof d.settings[k] === 'boolean') store.settings[k] = d.settings[k];
     if (Array.isArray(d.shelf)) store.shelf = d.shelf;
     if (Array.isArray(d.clips)) store.clips = d.clips;
+    if (d.timer && Number.isFinite(d.timer.dur)) store.timer = d.timer;
+    if (d.shot && typeof d.shot.path === 'string') store.shot = d.shot;
     if (Array.isArray(d.board)) store.board = d.board.filter(c => c && typeof c.path === 'string');
   } catch {}
 }
@@ -51,7 +54,7 @@ function makeWindow(opts, page) {
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, show: false, hasShadow: false, backgroundColor: '#00000000',
     title: 'Dynamic Piece', ...(WIN ? { type: 'toolbar' } : {}), ...opts,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' }
   });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', e => e.preventDefault());
@@ -88,6 +91,8 @@ function start() {
   startHelper();
   readApps();
   watchDesktops();
+  watchShots();
+  if (store.shot) retireShot(false);
   setInterval(trackCursor, 33);
   // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
   setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
@@ -174,6 +179,9 @@ function onHelper(m) {
   else if (m.type === 'fg') setForeground(m.data);
   else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
+  else if (m.type === 'shot') setTimeout(clipShot, 350);
+  else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); }
+  else if (m.type === 'mixer') { mixer = [].concat(m.data || []); for (const s of mixer) if (s.id !== 'system') wantIcon(s.id); sendMixer(); }
   else if (m.type === 'shellop') { if (shellReply) shellReply(!!m.data); shellReply = null; }
   else if (m.type === 'restored') { if (restoreReply) restoreReply(!!m.data); restoreReply = null; }
   else if (m.type === 'clipfiles') { if (filesReply) filesReply(m.data); filesReply = null; }
@@ -182,7 +190,7 @@ function onHelper(m) {
     const p = iconWaiting.get(String(m.id)); iconWaiting.delete(String(m.id));
     if (!p || !m.data) return;
     iconCache.set(p, 'data:image/png;base64,' + m.data);
-    clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); }, 60);
+    clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); if (mixer) sendMixer(); }, 60);
   }
 }
 let iconTimer;
@@ -352,8 +360,96 @@ function addFiles(paths) {
   save(); sendShelf();
 }
 function dropOwned(p) { // yalnızca bizim kopyaladığımız dosyayı sil, kullanıcının aslına dokunma
-  if (path.dirname(p) === path.join(dataDir(), 'dropped')) fs.rm(p, { force: true }, () => {});
+  if (['dropped', 'shots'].some(d => path.dirname(p) === path.join(dataDir(), d))) fs.rm(p, { force: true }, () => {});
 }
+
+// ---------- Ses ----------
+let volume = null, mixer = null;
+function sendMixer() { island.webContents.send('mixer', (mixer || []).map(s => ({ ...s, icon: iconCache.get(s.id) || null }))); }
+const volQueue = new Map(); let volT = null;
+ipcMain.on('mixer', (_, on) => { mixer = on ? [] : null; tell('mixer', on ? '1' : '0'); });
+ipcMain.on('volume', (_, id, level, mute) => { // kaydırıcı çok hızlı gelir; yalnızca son değeri ilet
+  if (typeof id !== 'string' || /[\t\r\n]/.test(id)) return;
+  const q = volQueue.get(id) || { level: -1, mute: -1 };
+  if (Number.isFinite(level)) q.level = Math.max(0, Math.min(1, level)); if (typeof mute === 'boolean') q.mute = mute ? 1 : 0;
+  volQueue.set(id, q);
+  if (!volT) volT = setTimeout(() => { volT = null; for (const [i, v] of volQueue) tell('setvol', i, v.level.toFixed(3), v.mute); volQueue.clear(); }, 35);
+});
+
+// ---------- Ekran görüntüsü ----------
+const SHOT_FRESH = 5 * 60000;
+let shotT, lastFileShot = 0;
+const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}.${z(d.getMinutes())}.${z(d.getSeconds())}`; };
+function sendShot(quiet) {
+  const s = store.shot; if (!s) return island.webContents.send('shot', null);
+  const img = nativeImage.createFromPath(s.path); if (img.isEmpty()) { store.shot = null; return island.webContents.send('shot', null); }
+  const z = img.getSize(), k = Math.min(1, 720 / z.width, 420 / z.height);
+  island.webContents.send('shot', { src: img.resize({ width: Math.round(z.width * k), quality: 'good' }).toDataURL(), w: z.width, h: z.height, name: path.basename(s.path), at: s.at, quiet: !!quiet });
+}
+function newShot(p, own) {
+  const prev = store.shot, replace = prev && prev.own && !own && Date.now() - prev.at < 6000;
+  if (replace) fs.rm(prev.path, { force: true }, () => {}); else if (prev) retireShot(false);
+  store.shot = { path: p, own, at: Date.now() }; save(); sendShot(replace);
+  clearTimeout(shotT); shotT = setTimeout(() => retireShot(true), SHOT_FRESH);
+}
+// Süresi geçen ya da kullanılan görüntü kaybolmaz, rafa geçer (kendiliğinden gelenlerin son 5'i)
+function retireShot(tell) {
+  const s = store.shot; store.shot = null; clearTimeout(shotT);
+  if (s && fs.existsSync(s.path) && !store.shelf.some(x => x.path === s.path)) {
+    store.shelf.unshift({ id: crypto.randomUUID(), path: s.path, auto: true }); wantIcon(s.path);
+    for (const old of store.shelf.filter(x => x.auto).slice(5)) { store.shelf = store.shelf.filter(x => x !== old); dropOwned(old.path); }
+  }
+  save(); sendShelf(); if (tell) sendShot();
+}
+async function clipShot() {
+  if (Date.now() - lastFileShot < 3000) return;
+  for (const item of await clipboard.read().catch(() => [])) {
+    const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/') && t !== 'image/svg+xml'); if (!type) continue;
+    const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer())); if (img.isEmpty()) continue;
+    if (Date.now() - lastFileShot < 3000) return;
+    const p = path.join(dataDir(), 'shots', `Ekran görüntüsü ${stamp()}.png`); fs.writeFileSync(p, img.toPNG());
+    return newShot(p, true);
+  }
+}
+const shotDirs = () => [path.join(app.getPath('pictures'), 'Screenshots'), path.join(app.getPath('pictures'), 'Ekran Görüntüleri'), path.join(app.getPath('videos'), 'Captures')];
+const watched = new Set();
+function watchShots() {
+  for (const dir of shotDirs()) {
+    if (watched.has(dir) || !fs.existsSync(dir)) continue;
+    try {
+      const seen = new Set(fs.readdirSync(dir)); watched.add(dir);
+      fs.watch(dir, async (_, name) => {
+        if (!name || seen.has(name) || !/\.(png|jpe?g)$/i.test(name)) return; seen.add(name);
+        const p = path.join(dir, name); lastFileShot = Date.now();
+        for (let i = 0, size = -1; i < 25; i++) { // yazılması bitsin
+          await new Promise(r => setTimeout(r, 90)); let n = 0; try { n = fs.statSync(p).size; } catch { seen.delete(name); return; }
+          if (n && n === size && !nativeImage.createFromPath(p).isEmpty()) return newShot(p, false); size = n;
+        }
+      }).on('error', () => watched.delete(dir));
+    } catch (e) { log('shots', e.message); }
+  }
+  setTimeout(watchShots, 60000);
+}
+ipcMain.on('shot-drag', e => {
+  const s = store.shot; if (!s || !fs.existsSync(s.path)) return sendShot();
+  const icon = nativeImage.createFromPath(s.path).resize({ width: 128 });
+  try { e.sender.startDrag({ file: s.path, icon }); } catch (err) { log('drag', err.message); }
+  e.sender.send('drag-done');
+});
+ipcMain.handle('shot-act', async (_, act) => {
+  const s = store.shot; if (!s || !fs.existsSync(s.path)) return false;
+  if (act === 'copy') { await clipboard.write([new ClipboardItem({ 'image/png': new Blob([nativeImage.createFromPath(s.path).toPNG()], { type: 'image/png' }) })]); return true; }
+  if (act === 'open') { shell.openPath(s.path); return true; }
+  if (act === 'shelf') { retireShot(true); return true; }
+  if (act === 'delete') {
+    if (s.own) fs.rmSync(s.path, { force: true }); else { const r = await trash([s.path]); if (!r.done.length) return false; }
+    store.shot = null; clearTimeout(shotT); save(); sendShot(); return true;
+  }
+  return false;
+});
+
+// ---------- Zamanlayıcı ----------
+ipcMain.on('timer', (_, t) => { store.timer = t && Number.isFinite(t.dur) ? { dur: t.dur, end: Number(t.end) || 0, left: Number(t.left) || 0, paused: !!t.paused } : null; save(); });
 
 // ---------- Çöp kovası ----------
 let binCount = null, restoreReply = null;
@@ -457,7 +553,7 @@ function sendSettings() {
   island.webContents.send('update', updater.state());
 }
 ipcMain.on('ready', e => {
-  if (e.sender === island.webContents) { sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); }
+  if (e.sender === island.webContents) { sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
   sendApps();
 });
 ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });

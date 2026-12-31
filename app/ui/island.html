@@ -5,17 +5,22 @@
 <svg id="shape" width="860" height="380" aria-hidden="true"><path id="body" fill="#000"/></svg>
 <main id="clip">
   <section id="live" aria-hidden="true">
-    <div class="live-left"><img id="liveCover" alt=""><svg id="liveTray" viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg></div>
-    <div class="live-right"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveCount"></span></div>
+    <div class="live-left"><svg id="liveRing" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><circle class="arc" cx="12" cy="12" r="8.500" pathLength="100"/></svg><img id="liveCover" alt=""><svg id="liveTray" viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg></div>
+    <div class="live-right"><span class="bars"><i></i><i></i><i></i><i></i></span><span id="liveCount"></span><span id="liveTime"></span></div>
   </section>
+  <section id="tiny" aria-hidden="true"></section>
+  <section id="pulse" aria-hidden="true"><div class="p-pic"><img alt=""><svg viewBox="0 0 24 24"><path d="M12 7.500v5l3.200 2M12 3.800a8.700 8.700 0 1 0 0 17.400 8.700 8.700 0 0 0 0-17.400z"/></svg></div><div class="p-text"><b></b><span></span></div></section>
   <section id="full">
+    <div id="glow" aria-hidden="true"><canvas width="16" height="10"></canvas><canvas width="16" height="10"></canvas></div>
     <header>
       <nav role="tablist">
         <button role="tab" data-view="home"><svg viewBox="0 0 24 24"><path d="M4.5 10.6 12 4.4l7.5 6.2v7a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2zM9.7 19.4v-5h4.6v5"/></svg><span>Ana</span></button>
         <button role="tab" data-view="files"><svg viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg><span>Raf</span></button>
         <button role="tab" data-view="clips"><svg viewBox="0 0 24 24"><path d="M9 5.5H7.5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-10a2 2 0 0 0-2-2H15M9 4.2h6v3H9zM9 11.5h6M9 15h4"/></svg><span>Pano</span></button>
+        <button role="tab" data-view="timer"><svg viewBox="0 0 24 24"><path d="M12 9v4.300l2.800 1.700M9.500 3.500h5M12 5.200a7.800 7.800 0 1 0 0 15.600 7.800 7.800 0 0 0 0-15.600z"/></svg><span>Süre</span></button>
       </nav>
-      <button class="icon" id="gear" data-view="settings" aria-label="Ayarlar"><svg viewBox="0 0 24 24"><path d="M4.5 8h8M17.5 8h2M4.5 16h2M11.5 16h8"/><circle cx="15" cy="8" r="2.4"/><circle cx="9" cy="16" r="2.4"/></svg></button>
+      <div class="right"><div id="volPill"><button id="volBtn" aria-label="Ses karıştırıcı"><svg viewBox="0 0 24 24"><path d="M4.500 9.700v4.600h3.300l4.200 3.700V6L7.800 9.700z"/><path class="w1" d="M15.300 9.600a3.500 3.500 0 0 1 0 4.800"/><path class="w2" d="M17.800 7.200a7 7 0 0 1 0 9.600"/><path class="mx" d="M16 10l4 4M20 10l-4 4"/></svg></button><div class="slider" id="volSlider" role="slider" aria-label="Ses" tabindex="0"><i></i></div></div>
+      <button class="icon" id="gear" data-view="settings" aria-label="Ayarlar"><svg viewBox="0 0 24 24"><path d="M4.5 8h8M17.5 8h2M4.5 16h2M11.5 16h8"/><circle cx="15" cy="8" r="2.4"/><circle cx="9" cy="16" r="2.4"/></svg></button></div>
       <div id="toast" role="status"><span></span><button>Geri al</button></div>
     </header>
 
@@ -49,6 +54,17 @@
       </div>
     </div>
     <div class="view" id="clips"><div class="rail"></div></div>
+    <div class="view" id="timer">
+      <div class="t-main"><div class="t-row"><button class="step" id="tLess" aria-label="Azalt"><svg viewBox="0 0 24 24"><path d="M6 12h12"/></svg></button><div id="tTime">25:00</div><button class="step" id="tMore" aria-label="Artır"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></button></div><div class="track" id="tBar"><i></i></div>
+        <div class="t-act"><button id="tGo" class="go">Başlat</button><button id="tAdd">+1 dk</button><button id="tEnd">Bitir</button></div></div>
+      <div class="t-side"><div class="chips"></div><label><span>Uygulamadayken de görünsün</span><input type="checkbox" data-key="timerInApps"></label></div>
+    </div>
+    <div class="view" id="shot">
+      <div id="shotPic" draggable="true"><img alt="Ekran görüntüsü"></div>
+      <div class="s-side"><b>Ekran görüntüsü</b><span id="shotInfo"></span><p>Tutup istediğin yere sürükle.</p>
+        <div class="s-act"><button data-act="copy">Kopyala</button><button data-act="shelf">Rafa koy</button><button data-act="open">Aç</button><button data-act="delete" class="red">Sil</button></div></div>
+    </div>
+    <div class="view" id="volume"><div id="volRows"></div></div>
     <div class="view" id="settings">
       <label><span>Bilgisayar açılınca başlat</span><input type="checkbox" data-key="autostart"></label>
       <label><span>Masaüstü simgelerini gizle</span><input type="checkbox" data-key="hideIcons"></label>
