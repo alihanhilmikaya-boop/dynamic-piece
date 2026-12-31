@@ -3,14 +3,14 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const list = $('#list'), rows = $('#rows'), board = $('#board'), cards = $('#cards'), menu = $('#menu'), dim = $('#dim');
 let apps = [], pins = [], isOpen = false, origin = { x: innerWidth / 2, y: 16 }, run = 0, editing = null, drag = null, flying = false, pending = false;
 const OUT = 'cubic-bezier(.22,1,.36,1)', IN = 'cubic-bezier(.5,0,.75,0)', DROP = springEasing(170, 17, 1), POP = springEasing(420, 30, .5), CARD = 124;
-const byPath = p => apps.find(a => a.path === p) || pins.find(a => a.path === p);
-const nodeOf = p => $$('.row,.card').find(n => n.dataset.path === p && !n.classList.contains('ghost'));
+const byPath = p => apps.find(a => a.path === p) || pins.find(a => a.path === p) || wins.flatMap(w => w.items || []).find(a => a.path === p);
+const nodeOf = p => $$('.row,.card,.fitem').find(n => n.dataset.path === p && !n.classList.contains('ghost'));
 
 // ---------- Çizim ----------
 function icon(a) { const e = el(a.icon ? 'img' : 'div', 'pic'); if (a.icon) { e.src = a.icon; e.alt = ''; } return e; }
 function item(a, cls) {
   const n = el('div', cls, el('span', '', icon(a), el('div', 'name', a.name)));
-  n.dataset.path = a.path; n.tabIndex = 0; n.title = a.name;
+  n.dataset.path = a.path; n.tabIndex = 0;
   if (cls === 'card') n.prepend(el('i', 'pin'));
   n.addEventListener('pointerdown', e => startDrag(e, a, n));
   n.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); if (!editing) itemMenu(a.path, n, e); });
@@ -67,7 +67,7 @@ dp.on('open', o => {
   });
 });
 dp.on('close', launched => {
-  const me = ++run; isOpen = false; closeMenu(); if (editing) editing.cancel(); if (drag) endDrag(null);
+  const me = ++run; isOpen = false; closeMenu(); hidePeek(); wins.forEach(w => { flush(w); w.el.querySelectorAll('video,audio').forEach(m => m.pause()); }); if (editing) editing.cancel(); if (drag) endDrag(null);
   note(null); document.body.classList.remove('open');
   let end = 320; if (!REDUCED) fly(true);
   flights().filter(f => f.seen).forEach(({ n, s, x, y }, i) => {
@@ -94,7 +94,7 @@ addEventListener('pointermove', e => {
   if (!drag) return;
   if (!drag.live) {
     if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
-    drag.live = true; drag.n.classList.add('lifted');
+    drag.live = true; hidePeek(); document.body.classList.add('lifting'); drag.n.classList.add('lifted');
     const g = drag.g = item(drag.a, 'card'); g.classList.add('ghost'); document.body.append(g);
     if (drag.card) drag.n.style.visibility = 'hidden';
     g.lastElementChild.animate({ scale: [drag.card ? 1 : .55, 1.06] }, { duration: 420, easing: POP, fill: 'forwards' });
@@ -102,8 +102,9 @@ addEventListener('pointermove', e => {
   }
   drag.v = (drag.v || 0) * .6 + (e.clientX - drag.x) * .4; drag.x = e.clientX; drag.y = e.clientY;
   drag.g.style.left = drag.x - drag.dx + 'px'; drag.g.style.top = drag.y - drag.dy + 'px';
-  const z = zone(drag.x, drag.y); board.classList.toggle('target', z === 'board'); list.classList.toggle('target', z === 'list' && drag.card);
+  const hot = trackSpot(drag.x, drag.y, drag.a), z = hot || (spotNow && spotNow.block) ? '' : zone(drag.x, drag.y); board.classList.toggle('target', z === 'board'); list.classList.toggle('target', z === 'list' && drag.card);
 });
+setInterval(() => { if (drag && drag.live && trackSpot(drag.x, drag.y, drag.a)) { board.classList.remove('target'); list.classList.remove('target'); } }, 80);
 function swing(t) { // raptiyesi çıkmış kâğıt gibi, hıza göre hafifçe salınır
   if (!drag || !drag.live) return;
   const dt = Math.max(.001, Math.min(.032, (t - drag.t) / 1000)); drag.t = t; drag.tilt.to = Math.max(-11, Math.min(11, -(drag.v || 0) * .9)); drag.v = (drag.v || 0) * .86; drag.tilt.step(dt);
@@ -113,11 +114,14 @@ function zone(x, y) { const hit = p => { const r = p.getBoundingClientRect(); re
 addEventListener('pointerup', e => { if (drag) endDrag(e); });
 addEventListener('pointercancel', () => { if (drag) endDrag(null); });
 function endDrag(e) {
-  const d = drag; drag = null; board.classList.remove('target'); list.classList.remove('target'); d.n.classList.remove('lifted'); d.n.style.visibility = '';
-  if (!d.live) { if (e && !d.card && d.n.contains(document.elementFromPoint(e.clientX, e.clientY))) dp.send('apps-launch', d.a.path); if (pending) render(); return; }
-  const from = d.g.getBoundingClientRect(), left = d.x - d.dx, top = d.y - d.dy, z = e ? zone(d.x, d.y) : ''; d.g.remove();
+  const d = drag, spot = d.live && e ? takeSpot() : (takeSpot(), null); drag = null; document.body.classList.remove('lifting'); wins.forEach(w => { if (w.stale) loadDir(w); }); board.classList.remove('target'); list.classList.remove('target'); d.n.classList.remove('lifted'); d.n.style.visibility = '';
+  if (!d.live) { if (e && !d.card && d.n.contains(document.elementFromPoint(e.clientX, e.clientY)) && d.n.classList.contains('row')) openItem(d.a.path, d.n); if (pending) render(); return; }
+  const from = d.g.getBoundingClientRect(), left = d.x - d.dx, top = d.y - d.dy, z = spot ? '' : e ? zone(d.x, d.y) : '';
+  if (spot && spot.do !== 'none') return applySpot(spot, d.a, d.g).finally(() => { if (pending) render(); });
+  d.g.remove();
   if (z === 'board') {
-    const b = cards.getBoundingClientRect(), W = Math.max(1, b.width - CARD - 32), H = Math.max(1, b.height - CARD - 24), c = { ...d.a, x: Math.max(0, Math.min(1, (left - b.left - 16) / W)), y: Math.max(0, Math.min(1, (top - b.top - 4) / H)) };
+    const inside = d.n.classList.contains('fitem'), b = cards.getBoundingClientRect(), W = Math.max(1, b.width - CARD - 32), H = Math.max(1, b.height - CARD - 24), c = { ...d.a, x: Math.max(0, Math.min(1, (left - b.left - 16) / W)), y: Math.max(0, Math.min(1, (top - b.top - 4) / H)) };
+    if (inside) return takeOut(d.a, { x: c.x, y: c.y });
     apps = apps.filter(a => a.path !== c.path); pins = [...pins.filter(p => p.path !== c.path), c]; render(); saveBoard(); select(c.path);
     land(nodeOf(c.path), left, top, d.tilt.v);
   } else if (z === 'list' && d.card) { unpin(d.a.path, from); }
@@ -148,7 +152,7 @@ addEventListener('drop', e => {
 });
 
 // ---------- Sağ tık menüsü ----------
-const G = { open: 'M5 12h13M12.500 6.500 18 12l-5.500 5.500', admin: 'M12 3.800 18.500 6v5.300c0 4-2.700 7-6.500 8.700-3.800-1.700-6.500-4.700-6.500-8.700V6z', where: 'M4 8.500V7a2 2 0 0 1 2-2h3.300l2 2.300H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', name: 'M4.500 19.500l1-4L16 5l3 3L8.500 18.500zM14 7l3 3', copy: 'M9 9h10v10.500H9zM15 9V4.500H5V15h4', pin: 'M12 14.500V20M8.500 4.500h7l-1 5 2.500 3.500v1.500H7V13l2.500-3.500z', back: 'M9.500 6.500 4.500 11.500l5 5M5 11.500h9.500a5 5 0 0 1 5 5v1', shelf: 'M4 13.500 6.400 6.600A2 2 0 0 1 8.300 5.200h7.400a2 2 0 0 1 1.900 1.400L20 13.500v3.300a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.200 13.500h4.300l1.300 2.200h4.400l1.300-2.200h4.300', info: 'M12 11v5.500M12 7.700v.1M12 3.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400z', del: 'M4.500 7h15M9.500 7V5.500a1.200 1.200 0 0 1 1.200-1.200h2.600a1.200 1.200 0 0 1 1.200 1.200V7M6.500 7l.8 11a1.800 1.800 0 0 0 1.800 1.700h5.800a1.800 1.800 0 0 0 1.800-1.700l.8-11', folder: 'M4 8.500V7a2 2 0 0 1 2-2h3.300l2 2.300H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 10.500v5M9.500 13h5', text: 'M7 3.500h7l4 4v13H7zM14 3.500v4h4M10 12h5M10 15.500h5' };
+const G = { open: 'M5 12h13M12.500 6.500 18 12l-5.500 5.500', admin: 'M12 3.800 18.500 6v5.300c0 4-2.700 7-6.500 8.700-3.800-1.700-6.500-4.700-6.500-8.700V6z', ext: 'M10 6H6.500A1.500 1.500 0 0 0 5 7.500v10A1.500 1.500 0 0 0 6.500 19h10a1.500 1.500 0 0 0 1.500-1.500V14M13.500 5H19v5.500M19 5l-8 8', where: 'M4 8.500V7a2 2 0 0 1 2-2h3.300l2 2.300H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', name: 'M4.500 19.500l1-4L16 5l3 3L8.500 18.500zM14 7l3 3', copy: 'M9 9h10v10.500H9zM15 9V4.500H5V15h4', pin: 'M12 14.500V20M8.500 4.500h7l-1 5 2.500 3.500v1.500H7V13l2.500-3.500z', back: 'M9.500 6.500 4.500 11.500l5 5M5 11.500h9.500a5 5 0 0 1 5 5v1', shelf: 'M4 13.500 6.400 6.600A2 2 0 0 1 8.300 5.200h7.400a2 2 0 0 1 1.900 1.400L20 13.500v3.300a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.200 13.500h4.300l1.300 2.200h4.400l1.300-2.200h4.300', info: 'M12 11v5.500M12 7.700v.1M12 3.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400z', del: 'M4.500 7h15M9.500 7V5.500a1.200 1.200 0 0 1 1.200-1.200h2.600a1.200 1.200 0 0 1 1.200 1.200V7M6.500 7l.8 11a1.800 1.800 0 0 0 1.800 1.700h5.800a1.800 1.800 0 0 0 1.800-1.700l.8-11', folder: 'M4 8.500V7a2 2 0 0 1 2-2h3.300l2 2.300H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM12 10.500v5M9.500 13h5', text: 'M7 3.500h7l4 4v13H7zM14 3.500v4h4M10 12h5M10 15.500h5' };
 const glyph = d => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`; return t.content.firstChild; };
 let menuFor = null;
 function showMenu(entries, x, y, owner, side) {
@@ -170,19 +174,20 @@ function closeMenu() {
   if (document.activeElement && menu.contains(document.activeElement)) document.activeElement.blur();
 }
 function itemMenu(p, n, e) {
-  const a = byPath(p), card = n.classList.contains('card'), r = n.getBoundingClientRect(); if (!a) return; if (card) select(p);
+  const a = byPath(p), card = n.classList.contains('card'), row = n.classList.contains('row'), r = n.getBoundingClientRect(); if (!a) return; hidePeek(); if (card) select(p);
   const act = (k, m) => async () => { const res = await dp.invoke('item', k, p); if (!res.ok) note(res.error); else if (m) note(m); };
   showMenu([
-    { t: 'Aç', g: 'open', do: () => dp.send('apps-launch', p) },
+    { t: 'Aç', g: 'open', do: () => openItem(p, n) },
+    !a.exe && !/\.url$/i.test(p) && { t: a.dir ? 'Gezgin’de aç' : 'Kendi programında aç', g: 'ext', do: () => dp.send('apps-launch', p) },
     a.exe && { t: 'Yönetici olarak çalıştır', g: 'admin', do: act('runas') },
     { t: 'Dosya konumunu aç', g: 'where', do: act('reveal') }, null,
     { t: 'Yeniden adlandır', g: 'name', k: 'F2', do: () => rename(p) },
     { t: 'Kopyala', g: 'copy', k: 'Ctrl C', do: act('copy', a.name + ' kopyalandı') },
-    card ? { t: a.desk ? 'Listeye geri koy' : 'Tahtadan kaldır', g: 'back', do: () => unpin(p) } : { t: 'Tahtaya koy', g: 'pin', do: () => pinNew(p) },
+    card ? { t: a.desk ? 'Listeye geri koy' : 'Tahtadan kaldır', g: 'back', do: () => unpin(p) } : n.classList.contains('fitem') ? { t: 'Klasörden çıkar', g: 'back', do: () => takeOut(a, null) } : { t: 'Tahtaya koy', g: 'pin', do: () => pinNew(p) },
     { t: 'Rafa koy', g: 'shelf', do: act('shelf', a.name + ' rafta') }, null,
     { t: 'Özellikler', g: 'info', do: act('props') },
     { t: 'Sil', g: 'del', k: 'Del', red: true, do: () => remove(p) }
-  ].filter(m => m !== false && m !== undefined), card ? e.clientX : r.right + 14, card ? e.clientY : r.top - 6, n, !card);
+  ].filter(m => m !== false && m !== undefined), row ? r.right + 14 : e.clientX, row ? r.top - 6 : e.clientY, n, row);
 }
 function newMenu(x, y, owner, at) {
   const make = kind => async () => { const r = await dp.invoke('create', kind, at || null); if (!r.ok) return note(r.error); await new Promise(f => setTimeout(f, 60)); const n = nodeOf(r.path); if (n) { n.scrollIntoView({ block: 'nearest' }); rename(r.path); } };
@@ -191,13 +196,13 @@ function newMenu(x, y, owner, at) {
 $('#add').onclick = () => { if (menuFor === $('#add')) return closeMenu(); const r = $('#add').getBoundingClientRect(); newMenu(r.right + 24, r.top - 6, $('#add')); };
 $('#add').onpointerdown = e => e.stopPropagation();
 addEventListener('contextmenu', e => {
-  e.preventDefault(); if (editing || !isOpen || menu.contains(e.target)) return;
+  e.preventDefault(); if (editing || !isOpen || menu.contains(e.target) || e.target.closest('.win')) return;
   const z = zone(e.clientX, e.clientY); if (!z) return; const b = cards.getBoundingClientRect();
   newMenu(e.clientX, e.clientY, null, z === 'board' ? { x: Math.max(0, Math.min(1, (e.clientX - b.left - 78) / (b.width - CARD - 32))), y: Math.max(0, Math.min(1, (e.clientY - b.top - 66) / (b.height - CARD - 24))) } : null);
 });
 addEventListener('pointerdown', e => {
   if (menu.contains(e.target)) return; const had = menu.style.visibility === 'visible'; if (e.button === 0) closeMenu();
-  if (e.target.closest('.card,.row,#note,button,input')) return;
+  if (e.target.closest('.card,.row,.fitem,.win,#note,button,input')) return;
   if (!e.target.closest('.panel')) { if (!had && !editing && e.button === 0) dp.send('apps-close'); } else if (e.button === 0) select(null);
 });
 
@@ -211,7 +216,7 @@ function rename(p) {
     if (done) return; const v = input.value.trim(); if (!v || v === a.name) { finish(); return follow(next, p); }
     done = true; const r = await dp.invoke('item', 'rename', p, v);
     if (!r.ok) { done = false; note(r.error); if (r.closed) return finish(); input.classList.remove('bad'); input.offsetWidth; input.classList.add('bad'); input.focus(); return; }
-    label.textContent = r.name; n.dataset.path = r.path; a.path = r.path; a.name = r.name; finish(); follow(next, r.path);
+    follows(p, r.path); label.textContent = r.name; n.dataset.path = r.path; a.path = r.path; a.name = r.name; finish(); follow(next, r.path);
   };
   editing = { cancel: finish };
   input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') commit(); else if (e.key === 'Escape') finish(); else if (e.key === 'Tab') { e.preventDefault(); commit(e.shiftKey ? -1 : 1); } };
@@ -222,7 +227,7 @@ function rename(p) {
 // Tab: sıradaki dosyanın adına geç (peş peşe adlandırma)
 function follow(step, p) {
   if (!step) { const n = nodeOf(p); if (n) n.focus({ focusVisible: false }); return; }
-  setTimeout(() => { const cur = nodeOf(p); if (!cur) return; const all = cur.classList.contains('card') ? $$('#cards .card').sort((a, b) => a.offsetTop - b.offsetTop > 60 ? 1 : b.offsetTop - a.offsetTop > 60 ? -1 : a.offsetLeft - b.offsetLeft) : $$('.row'); const n = all[all.indexOf(cur) + step]; if (n) { n.scrollIntoView({ block: 'nearest' }); select(n.dataset.path); rename(n.dataset.path); } }, 120);
+  setTimeout(() => { const cur = nodeOf(p); if (!cur) return; const all = cur.classList.contains('card') ? $$('#cards .card').sort((a, b) => a.offsetTop - b.offsetTop > 60 ? 1 : b.offsetTop - a.offsetTop > 60 ? -1 : a.offsetLeft - b.offsetLeft)  : cur.classList.contains('fitem') ? [...cur.parentElement.querySelectorAll('.fitem')] : $$('.row'); const n = all[all.indexOf(cur) + step]; if (n) { n.scrollIntoView({ block: 'nearest' }); select(n.dataset.path); rename(n.dataset.path); } }, 120);
 }
 
 // ---------- Silme ----------
@@ -241,15 +246,16 @@ function note(text, undo) {
 
 // ---------- Klavye ----------
 rows.addEventListener('dblclick', e => e.preventDefault());
-cards.addEventListener('dblclick', e => { const n = e.target.closest('.card'); if (n && !editing) dp.send('apps-launch', n.dataset.path); });
+cards.addEventListener('dblclick', e => { const n = e.target.closest('.card'); if (n && !editing) openItem(n.dataset.path, n); });
 addEventListener('keydown', e => {
   if (!isOpen) return; const open = menu.style.visibility === 'visible', act = document.activeElement;
-  if (e.key === 'Escape') return open ? closeMenu() : dp.send('apps-close');
+  if (e.key === 'Escape') return open ? closeMenu() : wins.length ? closeWin(topWin()) : dp.send('apps-close');
+  if (act.closest && act.closest('textarea,video,audio')) return;
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (open) { if (step) { e.preventDefault(); const b = [...menu.querySelectorAll('button')]; b[(b.indexOf(act) + step + b.length) % b.length].focus(); } return; }
-  if (step && !act.closest('.card')) { e.preventDefault(); const r = $$('.row'), i = r.indexOf(act); (r[i < 0 ? 0 : i + step] || r[i])?.focus(); return; }
-  const n = act.closest && act.closest('.row,.card') || $('.card.on'); if (!n) return; const p = n.dataset.path;
-  if (e.key === 'Enter') dp.send('apps-launch', p); else if (e.key === 'F2') rename(p); else if (e.key === 'Delete') remove(p);
+  if (step && !act.closest('.card,.fitem')) { e.preventDefault(); const r = $$('.row'), i = r.indexOf(act); (r[i < 0 ? 0 : i + step] || r[i])?.focus(); return; }
+  const n = act.closest && act.closest('.row,.card,.fitem') || (act.closest('.win') ? null : $('.card.on')); if (!n) return; const p = n.dataset.path;
+  if (e.key === 'Enter') openItem(p, n); else if (e.key === 'F2') rename(p); else if (e.key === 'Delete') remove(p);
   else if (e.key.toLowerCase() === 'c' && e.ctrlKey) dp.invoke('item', 'copy', p).then(r => note(r.ok ? byPath(p).name + ' kopyalandı' : r.error));
 });
 dp.send('ready');

@@ -1,5 +1,5 @@
 <!doctype html><html lang="tr"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: file:; media-src file:; frame-src file:">
 <title>Dynamic Piece</title><link rel="stylesheet" href="apps.css"></head><body>
 <div id="dim"></div>
 <section id="list" class="panel" aria-label="Uygulamalar">
@@ -9,8 +9,11 @@
 <section id="board" class="panel" aria-label="Tahta">
   <header><h1>Tahta</h1><button id="gather">Hepsini listeye geri koy</button></header>
   <div id="cards"></div>
+  <div id="deck"></div>
   <div id="hint"><b>Çalışma alanın</b><span>Üzerinde çalışacağın dosyaları soldan buraya sürükle.</span></div>
 </section>
 <div id="menu" role="menu"></div>
+<div id="chip"></div>
+<div id="peek" aria-hidden="true"><div></div><b></b><span></span></div>
 <div id="note" role="status"><span></span><button>Geri al</button></div>
-<script src="spring.js"></script><script src="apps.js"></script></body></html>
+<script src="spring.js"></script><script src="apps.js"></script><script src="windows.js"></script></body></html>

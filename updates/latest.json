@@ -1,8 +1,8 @@
 {
-  "version": "0.5.2",
-  "file": "app-0.5.2.json.gz",
-  "size": 96350,
-  "sha256": "a0c116fe37ba7fd3bb372728be82eebcdf9c385089fe76b67bfdaa87562a238d",
-  "notes": "Yeni süre tasarımı",
+  "version": "0.6.0",
+  "file": "app-0.6.0.json.gz",
+  "size": 115174,
+  "sha256": "2e93b4be44c7e44cf9c8ddec01bfe4cd0567b8ac1822abd66d66305ca93ae7e9",
+  "notes": "Dosyalar artık tahtada açılıyor",
   "minEngine": 45
 }

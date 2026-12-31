@@ -5,6 +5,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const updater = require('./updater');
+const files = require('./files');
 
 const WIN = process.platform === 'win32';
 const W = 860, H = 380; // çentiğin penceresi; görünen şekil bunun içinde
@@ -54,7 +55,7 @@ function makeWindow(opts, page) {
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, show: false, hasShadow: false, backgroundColor: '#00000000',
     title: 'Dynamic Piece', ...(WIN ? { type: 'toolbar' } : {}), ...opts,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' }
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, spellcheck: false, autoplayPolicy: 'no-user-gesture-required', plugins: page === 'apps.html' }
   });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.on('will-navigate', e => e.preventDefault());
@@ -189,7 +190,7 @@ function onHelper(m) {
   else if (m.type === 'icon') {
     const p = iconWaiting.get(String(m.id)); iconWaiting.delete(String(m.id));
     if (!p || !m.data) return;
-    iconCache.set(p, 'data:image/png;base64,' + m.data);
+    iconCache.set(p, 'data:image/png;base64,' + m.data); if (folders.size) overlay.webContents.send('icon', p, iconCache.get(p));
     clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); if (mixer) sendMixer(); }, 60);
   }
 }
@@ -248,8 +249,11 @@ function watchDesktops() {
 // ---------- Öğe işlemleri (sağ tık menüsü) ----------
 const ours = p => typeof p === 'string' && (appItems.some(a => a.path === p) || store.board.some(c => c.path === p));
 const bad = error => ({ ok: false, error });
-function moved(from, to) { // ad değişince tahta, raf ve simge aynı dosyayı izlemeye devam eder
-  for (const l of [store.board, store.shelf]) for (const c of l) if (c.path === from) c.path = to;
+const within = (p, dir) => p === dir || p.startsWith(dir + path.sep), repath = (p, from, to) => within(p, from) ? to + p.slice(from.length) : p;
+function moved(from, to) { // ad ya da yer değişince tahta, raf, simge ve açık pencereler aynı dosyayı izler
+  for (const l of [store.board, store.shelf]) for (const c of l) c.path = repath(c.path, from, to);
+  for (const p of [...opened]) if (within(p, from)) { opened.delete(p); opened.add(repath(p, from, to)); }
+  for (const [p, w] of [...folders]) if (within(p, from)) { if (w) w.close(); folders.delete(p); }
   if (iconCache.has(from)) { iconCache.set(to, iconCache.get(from)); iconCache.delete(from); }
   save(); readApps(); sendShelf();
 }
@@ -275,13 +279,95 @@ async function renameItem(p, name) {
   const old = path.basename(p); let dir = false; try { dir = fs.statSync(p).isDirectory(); } catch { return bad('Dosya bulunamadı'); }
   const full = !dir && label(old) !== old ? name + path.extname(old) : name, to = path.join(path.dirname(p), full);
   if (to.toLowerCase() !== p.toLowerCase() && fs.existsSync(to)) return bad('Bu adda bir öğe zaten var');
+  release(p);
   try { fs.renameSync(p, to); }
   catch (e) { log('rename', e.code, p); if (denied(e) && helper && path.dirname(p) !== app.getPath('desktop')) return withPermission('rename', p, to); return bad(['EBUSY', 'EPERM', 'EACCES'].includes(e.code) ? 'Dosya şu an kullanımda' : 'Ad değiştirilemedi'); }
   moved(p, to);
   return { ok: true, path: to, name: dir ? full : label(full) };
 }
+// ---------- Tahtada açma, önizleme, içine koyma ----------
+const opened = new Set(), folders = new Map(); // tahtada açılmış dosyalar ve klasörler: yalnızca bunların içeriğine dokunulabilir
+const allowed = p => typeof p === 'string' && path.isAbsolute(p) && path.normalize(p) === p && (ours(p) || opened.has(p) || folders.has(path.dirname(p)));
+const guarded = fn => async (_, p, ...a) => { if (!allowed(p)) return null; try { return await fn(p, ...a); } catch (e) { log('file', e.message); return null; } };
+ipcMain.handle('file-peek', guarded(p => files.peek(p)));
+ipcMain.handle('file-open', guarded(p => { const o = files.open(p); opened.add(p); return o; }));
+ipcMain.handle('file-save', async (_, p, o) => {
+  if (!opened.has(p) || !o || typeof o.text !== 'string' || files.kindOf(p) !== 'text') return bad('Dosya kaydedilemedi');
+  try { return files.saveText(p, o); } catch (e) { log('save', e.message); return bad(e.code === 'ENOENT' ? 'Dosya artık yerinde değil' : 'Dosya kaydedilemedi, salt okunur olabilir'); }
+});
+ipcMain.handle('dir-list', async (_, dir) => {
+  if (!allowed(dir) && ![...opened].some(f => typeof dir === 'string' && path.normalize(dir) === dir && within(dir, f))) return null;
+  try {
+    const l = files.listDir(dir);
+    if (!folders.get(dir)) { let t, w = null; try { w = fs.watch(dir, () => { clearTimeout(t); t = setTimeout(() => overlay.webContents.send('dir-changed', dir), 200); }); w.on('error', () => {}); } catch {} folders.set(dir, w); }
+    return l.map(({ file, dir: d }) => { const p = path.join(dir, file); wantIcon(p); return { path: p, name: d ? file : label(file), dir: d, exe: !d && isExe(file), icon: iconCache.get(p) || null }; });
+  } catch (e) { log('dir', e.message); return null; }
+});
+ipcMain.on('dir-close', (_, dir) => { const w = folders.get(dir); if (w) w.close(); folders.delete(dir); });
+
+function freeName(dir, name) { const e = path.extname(name), b = path.basename(name, e); let p = path.join(dir, name); for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, `${b} (${i})${e}`); return p; }
+// Windows, izlenen bir klasörün üst klasörünü taşıtmaz: önce izlemeyi bırak
+function release(p) { for (const [d, w] of folders) if (w && within(d, p)) { w.close(); folders.set(d, null); } }
+function relocate(from, dir) {
+  release(from);
+  const to = freeName(dir, path.basename(from));
+  try { fs.renameSync(from, to); }
+  catch (e) { if (e.code !== 'EXDEV') throw e; fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false }); fs.rmSync(from, { recursive: true }); } // başka diske taşıma
+  return { from, to };
+}
+const moveError = e => { log('move', e.code, e.message); return bad(denied(e) ? 'Taşınamadı: dosya kullanımda ya da yönetici izni gerekiyor' : e.code === 'EBUSY' ? 'Dosya şu an kullanımda' : 'Taşınamadı'); };
+let lastMove = null;
+ipcMain.handle('drop-on', async (_, how, src, dst) => {
+  if (!allowed(src) || !fs.existsSync(src) || !(allowed(dst) || folders.has(dst)) || !fs.existsSync(dst) || src === dst) return bad('Dosya bulunamadı');
+  if (how === 'with') {
+    let target = dst, args = [];
+    try { if (/\.lnk$/i.test(dst)) { const l = shell.readShortcutLink(dst); target = l.target; args = l.args ? l.args.match(/"[^"]*"|\S+/g).map(a => a.replace(/^"|"$/g, '')) : []; } } catch { target = ''; }
+    if (!/\.exe$/i.test(target || '') || !fs.existsSync(target)) return bad('Bu uygulama dosyayı böyle açamıyor');
+    const ok = await new Promise(done => { try { const c = spawn(target, [...args, src], { detached: true, stdio: 'ignore', cwd: path.dirname(target) }); c.once('error', () => done(false)); c.once('spawn', () => { c.unref(); done(true); }); } catch { done(false); } });
+    if (ok) closeOverlay(dst); return ok ? { ok: true, moves: [] } : bad('Uygulama açılamadı');
+  }
+  const pin = p => store.board.find(c => c.path === p);
+  if (how === 'into') {
+    if (!fs.statSync(dst).isDirectory() || within(dst, src)) return bad('Bir klasör kendi içine konamaz');
+    try {
+      const m = relocate(src, dst), at = pin(src); lastMove = { moves: [m], pins: at ? [{ ...at }] : [], folder: null };
+      store.board = store.board.filter(c => c.path !== src); moved(src, m.to); return { ok: true, moves: [m] };
+    } catch (e) { return moveError(e); }
+  }
+  if (how === 'group') {
+    const at = pin(dst), home = desktops().slice(1).includes(path.dirname(dst)) ? app.getPath('desktop') : path.dirname(dst), done = []; let dir;
+    const pinsBefore = [src, dst].map(pin).filter(Boolean).map(c => ({ ...c }));
+    try {
+      dir = freeName(home, 'Yeni klasör'); fs.mkdirSync(dir);
+      for (const p of [dst, src]) done.push(relocate(p, dir));
+    } catch (e) { for (const m of done.reverse()) try { fs.renameSync(m.to, m.from); } catch {} try { fs.rmdirSync(dir); } catch {} return moveError(e); }
+    lastMove = { moves: done, pins: pinsBefore, folder: dir };
+    store.board = store.board.filter(c => c.path !== src && c.path !== dst); store.board.push({ path: dir, x: at ? at.x : .4, y: at ? at.y : .4 });
+    for (const m of done) moved(m.from, m.to); return { ok: true, moves: done, folder: dir };
+  }
+  return bad('Yapılamadı');
+});
+ipcMain.handle('move-undo', () => {
+  const l = lastMove; lastMove = null; if (!l) return bad('Geri alınacak bir şey yok'); const back = [];
+  try {
+    let folder = l.folder;
+    for (const m of [...l.moves].reverse()) { let cur = m.to; if (folder && !fs.existsSync(cur)) { const k = store.board.map(c => path.join(c.path, path.basename(m.to))).find(p => fs.existsSync(p)); if (k) { cur = k; folder = path.dirname(k); } } // klasörün adı değişmiş olabilir
+      if (!fs.existsSync(cur)) throw Object.assign(new Error('yok'), { code: 'ENOENT' }); const to = fs.existsSync(m.from) ? freeName(path.dirname(m.from), path.basename(m.from)) : m.from; fs.renameSync(cur, to); back.push({ from: cur, to }); }
+    if (folder) { try { fs.rmdirSync(folder); store.board = store.board.filter(c => c.path !== folder); } catch {} }
+  } catch (e) { for (const m of back) moved(m.from, m.to); return moveError(e); }
+  for (const m of back) { store.board = store.board.filter(c => c.path !== m.from); moved(m.from, m.to); const src = l.moves.find(x => path.basename(x.from) === path.basename(m.to)), p = src && l.pins.find(c => c.path === src.from); if (p) store.board.push({ ...p, path: m.to }); }
+  save(); readApps(); return { ok: true, moves: back };
+});
+ipcMain.handle('take-out', (_, p, at) => {
+  const dir = typeof p === 'string' ? path.dirname(p) : ''; if (!folders.has(dir) || !fs.existsSync(p)) return bad('Dosya bulunamadı');
+  try {
+    const m = relocate(p, path.dirname(dir)); lastMove = { moves: [m], pins: [], folder: null }; moved(m.from, m.to);
+    if (at || !desktops().includes(path.dirname(m.to))) store.board.push({ path: m.to, x: unit(at ? at.x : .5), y: unit(at ? at.y : .3) }); save(); readApps(); return { ok: true, moves: [m] };
+  } catch (e) { return moveError(e); }
+});
+
 ipcMain.handle('item', async (_, action, p, arg) => {
-  if (!ours(p)) return bad('Dosya bulunamadı');
+  if (!allowed(p)) return bad('Dosya bulunamadı');
   if (action === 'rename') return renameItem(p, arg);
   if (!fs.existsSync(p)) { readApps(); return bad('Dosya artık yerinde değil'); }
   if (action === 'delete') {
@@ -567,7 +653,7 @@ ipcMain.on('apps-toggle', openOverlay);
 ipcMain.on('apps-close', () => closeOverlay());
 ipcMain.on('apps-hidden', () => { if (!overlayOpen) overlay.hide(); });
 ipcMain.on('apps-launch', (_, p) => {
-  if (!ours(p)) return;
+  if (!allowed(p) && !folders.has(p)) return;
   closeOverlay(p);
   shell.openPath(p).then(err => { if (err) log('open', p, err); });
 });
