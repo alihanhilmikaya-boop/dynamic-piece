@@ -1,8 +1,8 @@
 {
-  "version": "0.5.0",
-  "file": "app-0.5.0.json.gz",
-  "size": 92966,
-  "sha256": "b3a2b18e0ab3c75a86e56281b5eebe67b6c475417f52070c0f898b39e26c5945",
-  "notes": "Süre, ekran görüntüsü ve ses karıştırıcı",
+  "version": "0.5.1",
+  "file": "app-0.5.1.json.gz",
+  "size": 96057,
+  "sha256": "cd5a9b6a441364d3ca44cd467e4d908a42905f4f231ff2c61925cb9e26b1be10",
+  "notes": "Yeni süre tasarımı",
   "minEngine": 45
 }

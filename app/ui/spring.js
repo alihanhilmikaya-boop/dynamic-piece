@@ -1,10 +1,10 @@
 'use strict';
 // Gerçek yay fiziği: hareket yarıda kesilse bile hızını koruyarak yön değiştirir.
 class Spring {
-  constructor(v) { this.v = v; this.to = v; this.s = 0; this.k = 300; this.c = 30; }
+  constructor(v) { this.v = v; this.to = v; this.s = 0; this.k = 300; this.c = 30; this.e = .05; }
   step(dt) {
     for (let n = Math.ceil(dt / 0.004), h = dt / n; n--;) { this.s += (this.k * (this.to - this.v) - this.c * this.s) * h; this.v += this.s * h; }
-    if (Math.abs(this.to - this.v) < .05 && Math.abs(this.s) < .5) { this.v = this.to; this.s = 0; return false; }
+    if (Math.abs(this.to - this.v) < this.e && Math.abs(this.s) < this.e * 10) { this.v = this.to; this.s = 0; return false; }
     return true;
   }
 }

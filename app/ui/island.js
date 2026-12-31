@@ -24,7 +24,7 @@ function tick(t) {
 }
 function sendHit() {
   if (st.pulse && !st.open) return dp.send('hit', { x: CX - 175, y: 0, w: 350, h: 88 });
-  if (tiny()) return dp.send('hit', { x: CX - 48, y: 0, w: 96, h: 22, pass: true });
+  if (tiny()) return dp.send('hit', { x: CX - 66, y: 0, w: 132, h: 28, pass: true });
   if (hidden()) return dp.send('hit', { x: CX - 120, y: 0, w: 240, h: 1, pass: true }); // yalnızca ekranın en üst kenarı
   const pad = st.open ? 14 : 0, w = Math.max(g.w.to, st.open ? g.w.v : 0) + pad * 2, h = g.h.to + pad;
   dp.send('hit', { x: CX - w / 2, y: 0, w, h: Math.max(h, 5) });
@@ -45,13 +45,13 @@ function layout() {
     st.media && st.media.title ? '' : 'idle', st.media && !(st.media.dur > 0) && 'no-time', st.media && st.media.canSeek && 'can-seek'].filter(Boolean).join(' ');
   const lw = kind.includes('media') ? 262 : kind === 'timer' ? 226 : kind === 'files' ? 236 : 190;
   root.style.setProperty('--live-w', lw + 'px');
-  const t = st.open ? [640, openH(), 14, 34, 45] : pul ? [350, 88, 12, 28, 34] : tin ? (st.hover ? [108, 26, 6, 11, 0] : [96, 22, 5, 9, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
+  const t = st.open ? [640, openH(), 14, 34, 45] : pul ? [350, 88, 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
   ['w', 'h', 'ear', 'r', 'shade'].forEach((k, i) => { g[k].to = t[i]; g[k].k = st.open ? 300 : 360; g[k].c = st.open ? 25 : 33; });
   g.shade.c = 36; g.ear.c = 36;
   dp.send('keys', st.hover && !hid && !tin); sendHit(); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
 }
 
-const openH = () => st.view === 'volume' ? 74 + volH() : 216;
+const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 252 : 216;
 const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) * 42));
 
 // ---------- Aç / kapa ----------
@@ -294,30 +294,66 @@ document.querySelectorAll('[data-act]').forEach(b => { b.onclick = async () => {
 }; });
 
 // ---------- Zamanlayıcı ----------
-let setMin = 25, beepT = [], audio;
-const clock = ms => mmss(Math.ceil(ms / 1000)).replace(/^(\d):/, (m, d) => d + ':'), left = () => !st.timer ? setMin * 60000 : st.timer.paused ? st.timer.left : Math.max(0, st.timer.end - Date.now());
-for (const m of [5, 10, 15, 25, 45, 60]) { const b = el('button', '', m === 60 ? '1 saat' : m + ' dk'); b.onclick = () => { if (timing()) startTimer(m); else setTo(m); }; b.dataset.m = m; $('.chips').append(b); }
-function setTo(m) { setMin = Math.max(1, Math.min(600, m)); paintTimer(); }
-function startTimer(m) { setMin = m; st.timer = { dur: m * 60000, end: Date.now() + m * 60000, left: 0, paused: false }; saveTimer(); }
+let beepT = [], audio;
+const clock = ms => mmss(Math.ceil(ms / 1000)), left = () => !st.timer ? 0 : st.timer.paused ? st.timer.left : Math.max(0, st.timer.end - Date.now());
+const human = ms => { const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, c = s % 60; return [h && h + ' saat', m && m + ' dakika', c && c + ' saniye'].filter(Boolean).join(' '); };
+// Rakamlar tek tek kayarak değişir; değişmeyenler yerinde durur
+function roll(node, text) {
+  if (node.dataset.t === text) return; const old = node.dataset.t || ''; node.dataset.t = text; node.setAttribute('aria-label', text);
+  if (old.length !== text.length) { node.textContent = ''; for (const c of text) node.append(el('i', '', el('u', '', c))); return; }
+  const live = !REDUCED && node.offsetParent && !document.hidden;
+  [...text].forEach((c, i) => {
+    if (c === old[i]) return; const slot = node.children[i], prev = slot.lastElementChild, next = el('u', '', c);
+    while (slot.firstElementChild !== prev) slot.firstElementChild.remove();
+    if (!live) { slot.textContent = ''; slot.append(next); return; }
+    slot.append(next); const o = { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' };
+    prev.animate({ transform: ['none', 'translateY(.55em) scale(.8)'], opacity: [1, 0], filter: ['blur(0)', 'blur(2px)'] }, o).finished.then(() => prev.remove(), () => {});
+    next.animate({ transform: ['translateY(-.55em) scale(.8)', 'none'], opacity: [0, 1], filter: ['blur(2px)', 'blur(0)'] }, o);
+  });
+}
+// Dönen teker: gerçek bir silindir gibi, yay fiziğiyle döner ve en yakın sayıya oturur
+class Wheel {
+  constructor(max, unit, start) {
+    this.max = max; this.p = new Spring(start); this.p.k = 210; this.p.c = 26; this.p.e = .003; this.raf = 0;
+    const w = this.el = el('div', 'wheel'); this.items = Array.from({ length: 7 }, () => { const b = el('b'); w.append(b); return b; }); w.append(el('span', 'unit', unit));
+    w.tabIndex = 0; w.setAttribute('role', 'spinbutton'); w.setAttribute('aria-label', unit); w.setAttribute('aria-valuemin', 0); w.setAttribute('aria-valuemax', max - 1);
+    let acc = 0; w.addEventListener('wheel', e => { e.preventDefault(); acc += e.deltaY; const n = Math.trunc(acc / 60) || (Math.abs(e.deltaY) >= 50 ? Math.sign(e.deltaY) : 0); if (n) { acc = 0; this.go(this.p.to + Math.sign(n)); } }, { passive: false });
+    let d = null; w.onpointerdown = e => { if (e.button) return; w.setPointerCapture(e.pointerId); d = { y: e.clientY, from: this.p.v, v: 0, ly: e.clientY, lt: e.timeStamp, moved: false }; };
+    w.onpointermove = e => { if (!d) return; const dt = Math.max(1, e.timeStamp - d.lt); d.v = d.v * .5 + (e.clientY - d.ly) / dt * .5; d.ly = e.clientY; d.lt = e.timeStamp; if (Math.abs(e.clientY - d.y) > 3) d.moved = true; if (d.moved) { this.p.v = this.p.to = d.from - (e.clientY - d.y) / 34; this.p.s = 0; this.draw(); } };
+    w.onpointerup = e => { if (!d) return; const q = d; d = null; if (!q.moved) { const r = w.getBoundingClientRect(); return this.go(Math.round(this.p.to) + Math.round((e.clientY - r.top - 71) / 32)); } if (e.timeStamp - q.lt > 60) q.v = 0; this.p.s = -q.v * 1000 / 34; this.go(Math.round(this.p.v - q.v * 190 / 34)); };
+    w.onpointercancel = () => { d = null; this.go(Math.round(this.p.v)); };
+    w.onkeydown = e => { const n = { ArrowUp: -1, ArrowDown: 1, PageUp: -5, PageDown: 5 }[e.key]; if (n) { e.preventDefault(); this.go(Math.round(this.p.to) + n); } else if (e.key === 'Enter') $('#tGo').click(); };
+    this.draw();
+  }
+  get value() { return ((Math.round(this.p.to) % this.max) + this.max) % this.max; }
+  go(n) { this.p.to = n; if (REDUCED) this.p.v = n; this.el.setAttribute('aria-valuenow', this.value); setChanged(); let t = performance.now(); const f = now => { const dt = Math.max(.001, Math.min(.032, (now - t) / 1000)); t = now; const go = this.p.step(dt); this.draw(); this.raf = go ? requestAnimationFrame(f) : 0; }; cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(f); }
+  draw() {
+    const mid = Math.round(this.p.v);
+    this.items.forEach((b, i) => { const n = mid + i - 3, d = n - this.p.v, a = d * 23, v = ((n % this.max) + this.max) % this.max; b.textContent = v; b.style.transform = `translateY(${Math.sin(a * Math.PI / 180) * 80}px) rotateX(${-a}deg)`; b.style.opacity = Math.abs(a) > 84 ? 0 : Math.max(0, 1 - Math.abs(d) * .36); });
+  }
+}
+let wheels = []; const picked = () => (wheels[0].value * 3600 + wheels[1].value * 60 + wheels[2].value) * 1000, setChanged = () => { if (wheels.length) $('#tGo').disabled = !picked(); };
+wheels = [new Wheel(24, 'sa', 0), new Wheel(60, 'dk', 25), new Wheel(60, 'sn', 0)]; $('#wheels').append(...wheels.map(w => w.el));
+for (const m of [5, 10, 15, 25, 45, 60]) { const b = el('button', '', el('b', '', m === 60 ? '1' : String(m)), el('span', '', m === 60 ? 'sa' : 'dk')); b.setAttribute('aria-label', human(m * 60000) + ' başlat'); b.onclick = () => startTimer(m * 60000); $('.presets').append(b); }
+function startTimer(ms) {
+  if (!ms) return; st.timer = { dur: ms, end: Date.now() + ms, left: 0, paused: false }; saveTimer();
+  if (!REDUCED) $('.dial .arc').animate({ strokeDashoffset: [100, 0] }, { duration: 750, easing: 'cubic-bezier(.4,0,.1,1)' }); // halka dolarak başlar
+}
 function saveTimer() { dp.send('timer', st.timer); paintTimer(); layout(); }
 function paintTimer() {
-  const on = timing(), t = clock(left()); $('#tTime').textContent = t; $('#liveTime').textContent = t; $('#tiny').textContent = t;
-  $('#tGo').textContent = !on ? 'Başlat' : st.timer.paused ? 'Devam et' : 'Duraklat';
-  const part = on ? left() / st.timer.dur : 1; $('#tBar i').style.transform = `scaleX(${Math.min(1, part)})`; $('#liveRing .arc').style.strokeDashoffset = 100 - Math.min(1, part) * 100;
-  document.querySelectorAll('.chips button').forEach(b => b.classList.toggle('on', !on && +b.dataset.m === setMin));
+  if (!timing()) return; const t = st.timer, text = clock(left()), part = Math.min(1, left() / t.dur);
+  $('#tTime').classList.toggle('long', text.length > 5); for (const n of ['#tTime', '#liveTime', '#tiny .roll']) roll($(n), text);
+  document.querySelectorAll('.dial .arc,.mini .arc').forEach(a => { a.style.strokeDashoffset = 100 - part * 100; });
+  const name = human(t.dur); $('#tName').textContent = name.length > 16 ? name.replace(' saat', ' sa').replace(' dakika', ' dk').replace(' saniye', ' sn') : name; $('#tEndAt i').textContent = t.paused ? 'Duraklatıldı' : new Date(t.end).toLocaleTimeString('tr', { hour: '2-digit', minute: '2-digit' });
 }
-$('#tGo').onclick = () => { if (!timing()) return startTimer(setMin); const t = st.timer; if (t.paused) { t.end = Date.now() + t.left; t.paused = false; } else { t.left = t.end - Date.now(); t.paused = true; } saveTimer(); };
-$('#tAdd').onclick = () => { const t = st.timer; if (!t) return; if (t.paused) t.left += 60000; else t.end += 60000; t.dur = Math.max(t.dur, left()); saveTimer(); };
+$('#tGo').onclick = () => startTimer(picked());
+$('#tPause').onclick = () => { const t = st.timer; if (!t) return; if (t.paused) { t.end = Date.now() + t.left; t.paused = false; } else { t.left = t.end - Date.now(); t.paused = true; } saveTimer(); };
+$('#tAdd').onclick = () => { const t = st.timer; if (!t) return; if (t.paused) t.left += 60000; else t.end += 60000; t.dur += 60000; saveTimer(); };
 $('#tEnd').onclick = () => { st.timer = null; saveTimer(); };
-for (const [id, d] of [['#tLess', -1], ['#tMore', 1]]) { // basılı tutunca hızlanır
-  let h; const stop = () => clearTimeout(h), go = n => { setTo(setMin + d * (n > 14 ? 5 : 1)); h = setTimeout(() => go(n + 1), n ? 90 : 420); };
-  $(id).onpointerdown = e => { if (!e.button) { stop(); go(0); } }; $(id).onpointerup = $(id).onpointerleave = stop;
-}
-$('#tTime').onwheel = e => { if (!timing()) setTo(setMin + (e.deltaY < 0 ? 1 : -1)); };
 dp.on('timer', t => { if (st.timer || !t) return; if (t.paused || t.end > Date.now()) { st.timer = t; paintTimer(); layout(); } else if (Date.now() - t.end < 3600e3) { st.timer = null; dp.send('timer', null); setTimeout(finished, 1500, t); } });
 function finished(t) {
   st.timer = null; dp.send('timer', null); paintTimer(); layout(); chime();
-  if (!pulse('timer', 'Süre doldu', clock(t.dur).replace(/:00$/, '') + (t.dur < 3600e3 ? ' dakika tamamlandı' : ' saat tamamlandı'), 30000)) toast('Süre doldu');
+  if (!pulse('timer', 'Süre doldu', human(t.dur) + ' tamamlandı', 30000)) toast('Süre doldu');
 }
 setInterval(() => { if (!st.timer || st.timer.paused) return; if (st.timer.end <= Date.now()) return finished(st.timer); paintTimer(); }, 250);
 function chime() { // yumuşak iki notalı çan, dört kez
