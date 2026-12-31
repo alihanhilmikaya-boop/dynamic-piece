@@ -22,7 +22,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true }, shelf: [], clips: [] };
+const store = { settings: { hideIcons: true, autoHide: true }, shelf: [], clips: [], board: [] };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -36,6 +36,7 @@ function load() {
     for (const k in store.settings) if (d.settings && typeof d.settings[k] === 'boolean') store.settings[k] = d.settings[k];
     if (Array.isArray(d.shelf)) store.shelf = d.shelf;
     if (Array.isArray(d.clips)) store.clips = d.clips;
+    if (Array.isArray(d.board)) store.board = d.board.filter(c => c && typeof c.path === 'string');
   } catch {}
 }
 function save() {
@@ -79,12 +80,14 @@ function start() {
   place();
   island.once('ready-to-show', () => { island.showInactive(); setTimeout(() => island.webContents.send('peek'), 900); });
   for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, place);
-  overlay.on('blur', () => { if (overlayOpen) closeOverlay(); });
+  // Çentiğe geçmek (raftan tahtaya sürüklemek gibi) ekranı kapatmaz
+  overlay.on('blur', () => setTimeout(() => { if (overlayOpen && !overlay.isFocused() && !island.isFocused()) closeOverlay(); }, 60));
   app.on('second-instance', () => island.webContents.send('peek'));
   updater.init({ log, notify: s => island.webContents.send('update', s) });
   setTimeout(() => { if (updater.confirm()) { island.webContents.send('peek'); island.webContents.send('updated', updater.VERSION); } }, 5000);
   startHelper();
   readApps();
+  watchDesktops();
   setInterval(trackCursor, 33);
   // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
   setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
@@ -161,7 +164,7 @@ function startHelper() {
   });
   tell('desktop', store.settings.hideIcons ? '0' : '1');
   for (const s of store.shelf) wantIcon(s.path);
-  for (const a of appItems) wantIcon(a.path);
+  for (const a of [...appItems, ...store.board]) wantIcon(a.path);
 }
 function tell(...parts) { if (helper) helper.stdin.write(parts.join('\t') + '\n'); }
 
@@ -171,6 +174,7 @@ function onHelper(m) {
   else if (m.type === 'fg') setForeground(m.data);
   else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
+  else if (m.type === 'shellop') { if (shellReply) shellReply(!!m.data); shellReply = null; }
   else if (m.type === 'restored') { if (restoreReply) restoreReply(!!m.data); restoreReply = null; }
   else if (m.type === 'clipfiles') { if (filesReply) filesReply(m.data); filesReply = null; }
   else if (m.type === 'log') log('helper', m.data);
@@ -193,27 +197,123 @@ function wantIcon(p) {
 const label = f => /\.(lnk|url)$/i.test(f) ? f.replace(/\.[^.]+$/, '') : f;
 const blank = s => !s.replace(/[\s\p{C}\u2800\u3164]/gu, '');
 
+const desktops = () => WIN ? [app.getPath('desktop'), path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop')] : [app.getPath('desktop')];
+const isExe = p => /\.(lnk|exe|bat|cmd|msi)$/i.test(p);
 function readApps() {
-  const dirs = [app.getPath('desktop')];
-  if (WIN) dirs.push(path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'));
   const out = [];
-  for (const dir of dirs) {
-    let names = []; try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const n of names) {
+  for (const dir of desktops()) {
+    let list = []; try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const { name: n, ...d } of list.map(d => ({ name: d.name, dir: d.isDirectory() }))) {
       if (/^(desktop\.ini|thumbs\.db)$/i.test(n) || n.startsWith('.') || n.startsWith('~$') || blank(label(n))) continue;
-      out.push({ path: path.join(dir, n), name: label(n) });
+      out.push({ path: path.join(dir, n), name: d.dir ? n : label(n), dir: d.dir, exe: !d.dir && isExe(n), desk: true });
     }
   }
   out.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
   appItems = out;
-  for (const a of out) wantIcon(a.path);
+  const had = store.board.length;
+  store.board = store.board.filter(c => fs.existsSync(c.path));
+  if (store.board.length !== had) save();
+  for (const a of [...out, ...store.board]) wantIcon(a.path);
   sendApps();
 }
-function sendApps() {
-  const list = appItems.map(a => ({ ...a, icon: iconCache.get(a.path) || null }));
-  island.webContents.send('apps', list);
-  overlay.webContents.send('apps', list);
+function boardItems() {
+  return store.board.map(c => {
+    const a = appItems.find(a => a.path === c.path);
+    if (a) return { ...a, x: c.x, y: c.y };
+    let dir = false; try { dir = fs.statSync(c.path).isDirectory(); } catch {}
+    const n = path.basename(c.path);
+    return { path: c.path, name: dir ? n : label(n), dir, exe: !dir && isExe(n), desk: false, x: c.x, y: c.y };
+  });
 }
+function sendApps() {
+  const pic = a => ({ ...a, icon: iconCache.get(a.path) || null });
+  island.webContents.send('apps', appItems.map(pic));
+  overlay.webContents.send('apps', appItems.filter(a => !store.board.some(c => c.path === a.path)).map(pic), boardItems().map(pic));
+}
+let deskT;
+function watchDesktops() {
+  for (const dir of desktops()) {
+    try { fs.watch(dir, () => { clearTimeout(deskT); deskT = setTimeout(readApps, 250); }).on('error', e => log('watch', e.message)); } catch (e) { log('watch', e.message); }
+  }
+}
+
+// ---------- Öğe işlemleri (sağ tık menüsü) ----------
+const ours = p => typeof p === 'string' && (appItems.some(a => a.path === p) || store.board.some(c => c.path === p));
+const bad = error => ({ ok: false, error });
+function moved(from, to) { // ad değişince tahta, raf ve simge aynı dosyayı izlemeye devam eder
+  for (const l of [store.board, store.shelf]) for (const c of l) if (c.path === from) c.path = to;
+  if (iconCache.has(from)) { iconCache.set(to, iconCache.get(from)); iconCache.delete(from); }
+  save(); readApps(); sendShelf();
+}
+let shellReply = null;
+// Ortak masaüstündeki kısayollar yönetici izni ister: Windows'un kendi izin penceresini açtır
+function withPermission(op, from, to) {
+  closeOverlay();
+  shellReply = ok => {
+    if (ok && to) moved(from, to); else readApps();
+    if (ok && op === 'delete') { store.shelf = store.shelf.filter(s => s.path !== from); save(); sendShelf(); }
+    tell('bin');
+    island.webContents.send('note', !ok ? 'İzin verilmedi, değişiklik yapılmadı' : op === 'delete' ? label(path.basename(from)) + ' çöpte' : 'Adı değişti');
+  };
+  tell('shellop', op, from, to || '');
+  return { ok: false, closed: true, error: 'Windows yönetici izni istiyor' };
+}
+const denied = e => ['EPERM', 'EACCES'].includes(e.code);
+async function renameItem(p, name) {
+  name = String(name).trim().replace(/[. ]+$/, '');
+  if (!name || name.length > 200) return bad('Bu ad kullanılamaz');
+  if (/[<>:"/\\|?*\x00-\x1f]/.test(name)) return bad('Adda şu karakterler olamaz: \\ / : * ? " < > |');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)) return bad('Bu ad Windows için ayrılmış');
+  const old = path.basename(p); let dir = false; try { dir = fs.statSync(p).isDirectory(); } catch { return bad('Dosya bulunamadı'); }
+  const full = !dir && label(old) !== old ? name + path.extname(old) : name, to = path.join(path.dirname(p), full);
+  if (to.toLowerCase() !== p.toLowerCase() && fs.existsSync(to)) return bad('Bu adda bir öğe zaten var');
+  try { fs.renameSync(p, to); }
+  catch (e) { log('rename', e.code, p); if (denied(e) && helper && path.dirname(p) !== app.getPath('desktop')) return withPermission('rename', p, to); return bad(['EBUSY', 'EPERM', 'EACCES'].includes(e.code) ? 'Dosya şu an kullanımda' : 'Ad değiştirilemedi'); }
+  moved(p, to);
+  return { ok: true, path: to, name: dir ? full : label(full) };
+}
+ipcMain.handle('item', async (_, action, p, arg) => {
+  if (!ours(p)) return bad('Dosya bulunamadı');
+  if (action === 'rename') return renameItem(p, arg);
+  if (!fs.existsSync(p)) { readApps(); return bad('Dosya artık yerinde değil'); }
+  if (action === 'delete') {
+    const r = await trash([p]);
+    if (r.done.length) { store.board = store.board.filter(c => c.path !== p); save(); readApps(); return { ok: true }; }
+    return helper && path.dirname(p) !== app.getPath('desktop') ? withPermission('delete', p) : bad('Silinemedi, dosya kullanımda olabilir');
+  }
+  if (action === 'shelf') { addFiles([p]); return { ok: true }; }
+  if (action === 'reveal') {
+    let target = p;
+    if (WIN && /\.lnk$/i.test(p)) { try { const t = shell.readShortcutLink(p).target; if (t && fs.existsSync(t)) target = t; } catch {} }
+    closeOverlay(); shell.showItemInFolder(target); return { ok: true };
+  }
+  if (!helper) return bad('Şu an yapılamıyor, birazdan yeniden dene');
+  if (action === 'copy') { tell('setclip', p); return { ok: true }; }
+  if (action === 'runas' && isExe(p)) { closeOverlay(p); tell('runas', p); return { ok: true }; }
+  if (action === 'props') { closeOverlay(); tell('props', p); return { ok: true }; }
+  return bad('Yapılamadı');
+});
+const unit = v => Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+ipcMain.handle('create', (_, kind, at) => {
+  const base = kind === 'folder' ? 'Yeni klasör' : 'Yeni metin belgesi', ext = kind === 'folder' ? '' : '.txt', dir = app.getPath('desktop');
+  let p = path.join(dir, base + ext); for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, `${base} (${i})${ext}`);
+  try { if (kind === 'folder') fs.mkdirSync(p); else fs.writeFileSync(p, '', { flag: 'wx' }); } catch (e) { log('create', e.message); return bad('Oluşturulamadı'); }
+  if (at) { store.board.push({ path: p, x: unit(at.x), y: unit(at.y) }); save(); }
+  readApps();
+  return { ok: true, path: p };
+});
+ipcMain.on('board-set', (_, l) => {
+  if (!Array.isArray(l)) return;
+  store.board = l.filter(c => c && ours(c.path)).map(c => ({ path: c.path, x: unit(c.x), y: unit(c.y) }));
+  save(); sendApps();
+});
+ipcMain.on('board-add', (_, p, x, y) => {
+  if (typeof p !== 'string' || !path.isAbsolute(p) || !fs.existsSync(p)) return;
+  store.board = [...store.board.filter(c => c.path !== p), { path: p, x: unit(x), y: unit(y) }];
+  save(); readApps();
+});
+ipcMain.on('desktop-open', () => { closeOverlay(); shell.openPath(app.getPath('desktop')); });
+
 function openOverlay() {
   if (overlayOpen) return closeOverlay();
   if (Date.now() - closedAt < 400) return; // düğmeye basmak odağı alıp zaten kapattı
@@ -279,7 +379,7 @@ ipcMain.handle('restore', async (_, paths) => {
       tell('restore', p);
     }) && ok;
   }
-  tell('bin');
+  tell('bin'); readApps();
   return ok;
 });
 ipcMain.handle('file-icon', async (_, p) => {
@@ -370,7 +470,7 @@ ipcMain.on('apps-toggle', openOverlay);
 ipcMain.on('apps-close', () => closeOverlay());
 ipcMain.on('apps-hidden', () => { if (!overlayOpen) overlay.hide(); });
 ipcMain.on('apps-launch', (_, p) => {
-  if (!appItems.some(a => a.path === p)) return;
+  if (!ours(p)) return;
   closeOverlay(p);
   shell.openPath(p).then(err => { if (err) log('open', p, err); });
 });

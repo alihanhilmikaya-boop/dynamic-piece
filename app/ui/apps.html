@@ -1,15 +1,16 @@
 <!doctype html><html lang="tr"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
-<title>Dynamic Piece</title><style>
-*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-drag:none}
-html,body{height:100%;overflow:hidden;background:transparent;color:#fff;cursor:default;font:400 13px/1.3 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
-#dim{position:fixed;inset:0;opacity:0;background:radial-gradient(120% 90% at 50% 0,rgba(0,0,0,.72),rgba(0,0,0,.42))}
-#scroll{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;display:grid;padding:90px 6vw 60px}
-#grid{margin:auto;display:grid;gap:22px 18px;justify-content:center}
-.a{width:118px}.a>span{display:block;will-change:transform}
-button{font:inherit;color:inherit;background:none;border:0;outline:0;width:118px;height:122px;padding:12px 6px 0;border-radius:24px;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;text-align:center;transition:transform .4s cubic-bezier(.22,1,.36,1),background .2s}
-button:hover,button:focus-visible{background:rgba(255,255,255,.13)}button:active{transform:scale(.92);transition-duration:.08s}
-img,.ph{width:64px;height:64px;object-fit:contain;flex:none;display:block;margin:0 auto 9px;filter:drop-shadow(0 5px 9px rgba(0,0,0,.35))}.ph{border-radius:16px;background:rgba(255,255,255,.18)}
-.n{text-shadow:0 1px 4px rgba(0,0,0,.6);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-#none{margin:auto;font-size:16px}
-</style></head><body><div id="dim"></div><div id="scroll"><div id="grid"></div></div><script src="spring.js"></script><script src="apps.js"></script></body></html>
+<title>Dynamic Piece</title><link rel="stylesheet" href="apps.css"></head><body>
+<div id="dim"></div>
+<section id="list" class="panel" aria-label="Uygulamalar">
+  <header><h1>Uygulamalar</h1><button class="round" id="add" aria-label="Yeni"><svg viewBox="0 0 24 24"><path d="M12 5.500v13M5.500 12h13"/></svg></button></header>
+  <div id="rows"></div>
+</section>
+<section id="board" class="panel" aria-label="Tahta">
+  <header><h1>Tahta</h1><button id="gather">Hepsini listeye geri koy</button></header>
+  <div id="cards"></div>
+  <div id="hint"><b>Çalışma alanın</b><span>Üzerinde çalışacağın dosyaları soldan buraya sürükle.</span></div>
+</section>
+<div id="menu" role="menu"></div>
+<div id="note" role="status"><span></span><button>Geri al</button></div>
+<script src="spring.js"></script><script src="apps.js"></script></body></html>

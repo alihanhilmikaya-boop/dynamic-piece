@@ -254,6 +254,7 @@ dp.on('settings', s => { st.settings = s; document.querySelectorAll('[data-key]'
 document.querySelectorAll('[data-key]').forEach(i => { i.onchange = () => dp.send('setting', i.dataset.key, i.checked); });
 let upd = { status: 'idle' };
 dp.on('update', u => { upd = u; paintUpdate(); });
+dp.on('note', t => { open(); st.hold = Date.now() + 2600; toast(t); if (!st.hover) leave(); });
 dp.on('updated', v => { st.hold = Date.now() + 4200; toast(v + ' sürümü kuruldu'); if (!st.hover) leave(); });
 function paintUpdate() {
   const b = $('#updBtn'), u = upd, me = 'Dynamic Piece ' + (st.settings.version || '');

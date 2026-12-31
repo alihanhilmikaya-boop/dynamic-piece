@@ -96,6 +96,40 @@ public static class DPNative
         return SHQueryRecycleBin(null, ref q) == 0 ? q.items : -1;
     }
 
+    // --- Izin penceresi acabilen islemler ayri is parcaciginda; sonuc kuyruga duser ---
+    static readonly System.Collections.Generic.Queue<bool> results = new System.Collections.Generic.Queue<bool>();
+    public static int Result() { lock (results) { return results.Count == 0 ? -1 : results.Dequeue() ? 1 : 0; } }
+    static void Sta(System.Threading.ThreadStart f)
+    {
+        var t = new System.Threading.Thread(f); t.SetApartmentState(System.Threading.ApartmentState.STA); t.IsBackground = true; t.Start();
+    }
+    public static void ShellOp(string op, string from, string to)
+    {
+        Sta(delegate()
+        {
+            bool ok = false;
+            try
+            {
+                var o = new FILEOP(); o.func = op == "delete" ? 3u : 4u; o.from = from + "\0"; o.to = op == "delete" ? null : to + "\0";
+                o.flags = 0x0040 | 0x0010; // geri alinabilir, "emin misin" sorma
+                ok = SHFileOperation(ref o) == 0 && !o.aborted && !File.Exists(from);
+            }
+            finally { lock (results) results.Enqueue(ok); }
+        });
+    }
+    public static void RunAs(string path)
+    {
+        Sta(delegate()
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true, Verb = "runas" }); }
+            catch (System.ComponentModel.Win32Exception) { }
+        });
+    }
+    public static void Properties(string path)
+    {
+        Sta(delegate() { if (SHObjectProperties(IntPtr.Zero, 2, path, null)) System.Windows.Threading.Dispatcher.Run(); });
+    }
+
     // Windows kendi onay penceresini gosterir; dongu beklemesin diye ayri is parcacigi
     public static void EmptyBin()
     {
@@ -107,6 +141,34 @@ public static class DPNative
 
     public static string Icon(string path, int size)
     {
+        // Yalnizca kucuk simgesi olan dosyalarda Windows onu buyuk, bos bir cercevenin ortasina koyar; o zaman kucuk boyu iste
+        foreach (int s in new int[] { size, 96, 64, 48 })
+        {
+            BitmapSource img = Load(path, s);
+            if (img == null) continue;
+            if (s > 48 && Framed(img)) continue;
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(img));
+            using (var ms = new MemoryStream()) { enc.Save(ms); return Convert.ToBase64String(ms.ToArray()); }
+        }
+        return null;
+    }
+
+    static bool Framed(BitmapSource src)
+    {
+        int w = src.PixelWidth, h = src.PixelHeight; if (w < 60 || h < 60) return false;
+        var img = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+        var px = new byte[w * h * 4]; img.CopyPixels(px, w * 4, 0);
+        // Kenarla ortadaki resim arasindaki halka bossa cercevedir
+        int a = 0, n = 0, m = Math.Max(4, w / 10), k = Math.Max(4, h / 10);
+        for (int y = 3; y < h - 3; y++) for (int x = 3; x < w - 3; x++)
+            if (x < m || x >= w - m || y < k || y >= h - k) { n++; if (px[(y * w + x) * 4 + 3] > 40) a++; }
+        int edge = 0; for (int x = w / 4; x < w * 3 / 4; x++) { bool on = false; for (int y = 0; y < 3; y++) if (px[(y * w + x) * 4 + 3] > 24) on = true; if (on) edge++; }
+        return a * 50 < n && edge > w * 2 / 5;
+    }
+
+    static BitmapSource Load(string path, int size)
+    {
         IntPtr bmp = IntPtr.Zero;
         try
         {
@@ -115,9 +177,7 @@ public static class DPNative
             SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out f);
             if (f.GetImage(new SIZE { cx = size, cy = size }, 0, out bmp) != 0) return null;
             BitmapSource src = Imaging.CreateBitmapSourceFromHBitmap(bmp, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            var enc = new PngBitmapEncoder();
-            enc.Frames.Add(BitmapFrame.Create(Trim(src)));
-            using (var ms = new MemoryStream()) { enc.Save(ms); return Convert.ToBase64String(ms.ToArray()); }
+            return Trim(src);
         }
         finally { if (bmp != IntPtr.Zero) DeleteObject(bmp); }
     }
@@ -151,6 +211,13 @@ public static class DPNative
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] public struct RBINFO { public int size; public long bytes, items; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct FILEOP
+    {
+        public IntPtr hwnd; public uint func; [MarshalAs(UnmanagedType.LPWStr)] public string from; [MarshalAs(UnmanagedType.LPWStr)] public string to;
+        public ushort flags; [MarshalAs(UnmanagedType.Bool)] public bool aborted; public IntPtr maps; [MarshalAs(UnmanagedType.LPWStr)] public string title;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")] static extern int SHFileOperation(ref FILEOP o);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHObjectProperties(IntPtr h, uint type, string name, string page);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -278,6 +345,14 @@ try {
                         Send 'icon' $png $a[1]
                     }
                     'bin' { $nextBin = 0 }
+                    'shellop' { [DPNative]::ShellOp($a[1], $a[2], $a[3]) }
+                    'runas' { [DPNative]::RunAs($a[1]) }
+                    'props' { [DPNative]::Properties($a[1]) }
+                    'setclip' {
+                        $files = New-Object System.Collections.Specialized.StringCollection
+                        [void]$files.Add($a[1])
+                        [System.Windows.Clipboard]::SetFileDropList($files)
+                    }
                     'emptybin' { [DPNative]::EmptyBin() }
                     'restore' {
                         $ok = $false
@@ -298,6 +373,7 @@ try {
             } catch { Send 'log' ("komut " + $a[0] + ": " + $_) }
         }
         $now = $clock.ElapsedMilliseconds
+        $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
         if ([DPNative]::FileDrag()) { $dragSeen++ } else { $dragSeen = 0 }
         if (($dragSeen -ge 2) -ne $dragOn) { $dragOn = -not $dragOn; Send 'drag' $dragOn }
         if ($now -ge $nextFg) {

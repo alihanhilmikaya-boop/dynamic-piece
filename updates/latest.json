@@ -1,8 +1,8 @@
 {
-  "version": "0.3.0",
-  "file": "app-0.3.0.json.gz",
-  "size": 59497,
-  "sha256": "eb0fc8f5633cccbe734d4f538facc78cfca47d06358590a42917f14c94eac3c3",
-  "notes": "İlk yayın",
+  "version": "0.4.0",
+  "file": "app-0.4.0.json.gz",
+  "size": 76189,
+  "sha256": "bfd4e42a2d446524adbee89ab71b26ac10730368e31b25bc120bb14177573454",
+  "notes": "Yeni uygulamalar ekranı ve tahta",
   "minEngine": 45
 }
