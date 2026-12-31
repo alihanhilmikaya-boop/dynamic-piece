@@ -63,6 +63,7 @@ function close() { clearTimeout(openT); clearTimeout(closeT); st.open = false; s
 // Fare dışarıdaysa kapat; süren bir animasyon varsa onu bekle
 function leave() { clearTimeout(closeT); closeT = setTimeout(() => { if (!st.hover && !st.fileDrag) close(); }, Math.max(st.dragging ? 600 : 320, st.hold - Date.now())); }
 dp.on('hover', on => {
+  if (on) st.passed = false;
   st.hover = on; clearTimeout(openT); clearTimeout(closeT);
   if (on) { if (!st.open) openT = setTimeout(() => open(), away() ? 190 : 130); } else if (!st.fileDrag) leave();
   layout();
@@ -83,7 +84,6 @@ function show(v) {
   document.querySelectorAll('.view').forEach(e => e.classList.toggle('on', e.id === v));
   document.querySelectorAll('[data-view]').forEach(e => { e.classList.toggle('on', e.dataset.view === v); e.setAttribute('aria-selected', e.dataset.view === v); });
   if (v === 'clips') refreshPaste();
-  if (v === 'settings') dp.send('update-check');
   if ((v === 'volume') !== !!st.mixing) { st.mixing = v === 'volume'; dp.send('mixer', st.mixing); if (st.mixing) paintMixer(true); }
   layout();
 }
@@ -180,12 +180,19 @@ addEventListener('dragover', e => {
   e.dataTransfer.dropEffect = ownDrag && !over ? 'none' : 'copy';
   clearTimeout(dragT); dragT = setTimeout(() => { if (!st.fileDrag) endDrag(); }, 400);
   const view = isFiles(e) || ownDrag ? 'files' : 'clips';
-  if (!st.open || st.view !== view) open(view);
+  if (st.overlay && st.passed) return; // uygulamalar ekranı yeni açıldı, sürükleme oraya geçiyor
+  if (!st.open) open(st.nav ? undefined : view); else if (!st.nav && st.view !== view) open(view);
   if (!st.dragging || st.over !== over) { st.dragging = true; st.over = over; layout(); }
   document.body.classList.toggle('own', !!ownDrag);
 });
 addEventListener('dragleave', e => { if (!e.relatedTarget && st.over) { st.over = ''; layout(); } });
-function endDrag() { if (!st.dragging) return; st.dragging = false; st.over = ''; layout(); if (!st.hover) leave(); }
+// Sol tuşla dosya tutarken sağ tuş, Dynamic Piece üzerinde normal tıklama yerine geçer
+dp.on('drag-click', p => {
+  const e = document.elementFromPoint(p.x, p.y), b = e && e.closest('button'); tapRing(p.x, p.y);
+  if (!st.open) return open('files'); if (!b || b.disabled) return;
+  st.nav = true; if (b.id === 'appsBtn') st.passed = true; b.click();
+});
+function endDrag() { st.nav = false; if (!st.dragging) return; st.dragging = false; st.over = ''; layout(); if (!st.hover) leave(); }
 addEventListener('drop', async e => {
   e.preventDefault(); clearTimeout(dragT); if (ownDrag && ownDrag.shot) return;
   const files = [...e.dataTransfer.files], text = e.dataTransfer.getData('text/plain'), toBin = !!e.target.closest('#bin'), at = { x: e.clientX, y: e.clientY }, own = ownDrag;
@@ -195,6 +202,7 @@ addEventListener('drop', async e => {
     else if (paths.length) throwAway(at, await Promise.all(paths.slice(0, 5).map(p => dp.invoke('file-icon', p))), () => dp.invoke('trash', paths));
     st.fileDrag = false; return endDrag();
   }
+  if (!own && files.length && st.view !== 'files') show('files');
   st.fileDrag = false; st.hold = Date.now() + 1100; endDrag();
   if (own) return;
   const paths = [];
@@ -428,7 +436,7 @@ function paintUpdate() {
     checking: [me, 'Bakılıyor', ''], current: [me + ', güncel', 'Yeniden bak', ''], offline: [me + ', güncellemeye bakılamadı', 'Yeniden dene', ''],
     available: [u.version + ' hazır' + (u.notes ? ': ' + u.notes : ''), 'Güncelle', 'go'], downloading: [u.version + ' iniyor', '%' + Math.round((u.part || 0) * 100), 'busy'],
     restarting: [u.version + ' kuruldu', 'Yeniden açılıyor', 'busy'], failed: ['Güncelleme tamamlanamadı, eski sürüm duruyor', '', ''], reinstall: [u.version + ' için yeni kurulum dosyası gerekiyor', '', '']
-  }[u.status] || [me, 'Güncellemeye bak', ''];
+  }[u.status] || [me, 'Güncellemeleri denetle', ''];
   $('#ver').textContent = text; $('#ver').title = text; b.lastChild.textContent = btn; b.hidden = !btn; b.className = cls;
   b.firstChild.style.transform = `translateX(${u.status === 'downloading' ? (u.part || 0) * 100 - 100 : u.status === 'restarting' ? 0 : -100}%)`;
   $('#gear').classList.toggle('dot', u.status === 'available' || u.status === 'reinstall');

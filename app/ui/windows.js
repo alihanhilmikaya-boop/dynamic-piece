@@ -95,8 +95,8 @@ function dropSpot(x, y, a) {
   const e = document.elementFromPoint(x, y); if (!e) return null; const n = e.closest('.card,.row,.fitem'), w = e.closest('.win');
   if (n && n.dataset.path !== a.path) {
     const b = byPath(n.dataset.path); if (b && b.dir) return { n, do: 'into', path: b.path, say: b.name + ' içine koy' };
-    if (b && b.exe && !a.exe && !a.dir) return { n, do: 'with', path: b.path, say: b.name + ' ile aç' };
-    if (b && n.classList.contains('card')) return { n, do: 'group', path: b.path, say: 'Klasörde birleştir' };
+    if (b && b.exe && a.path && !a.exe && !a.dir) return { n, do: 'with', path: b.path, say: b.name + ' ile aç' };
+    if (b && a.path && n.classList.contains('card')) return { n, do: 'group', path: b.path, say: 'Klasörde birleştir' };
   }
   if (w) { const win = wins.find(q => q.el === w); return win && win.kind === 'folder' && !(win.items || []).some(i => i.path === a.path) && win.path !== a.path ? { n: w, now: true, do: 'into', path: win.path, say: base(win.path) + ' içine koy' } : { n: null, block: true }; }
   return null;

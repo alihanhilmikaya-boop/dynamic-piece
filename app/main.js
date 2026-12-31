@@ -94,17 +94,19 @@ function start() {
   watchDesktops();
   watchShots();
   if (store.shot) retireShot(false);
-  setInterval(trackCursor, 33);
+  (function loop() { trackCursor(); setTimeout(loop, !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
   // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
   setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
 }
 
 // İmleci buradan izliyoruz: şeklin dışındaki her tıklama alttaki pencereye geçer,
 // dosya sürüklerken de çalışır.
+let far = false, dragging = false;
 function trackCursor() {
   if (!island.isVisible()) return;
   const p = screen.getCursorScreenPoint(), b = island.getBounds();
   const x = p.x - b.x, y = p.y - b.y;
+  far = !inside && (y > 420 || x < -300 || x > W + 300);
   const now = x >= hit.x && x <= hit.x + hit.w && y >= hit.y && y <= hit.y + hit.h;
   if (now === inside || (!now && Date.now() < grabUntil)) return;
   inside = now; applyMouse();
@@ -178,6 +180,11 @@ function onHelper(m) {
   if (m.type === 'media') island.webContents.send('media', m.data);
   else if (m.type === 'cover') island.webContents.send('cover', m.data);
   else if (m.type === 'fg') setForeground(m.data);
+  else if (m.type === 'holding') { dragging = !!m.data; if (!dragging && overlayOpen && !overlay.isFocused()) setTimeout(() => { if (overlayOpen) overlay.focus(); }, 150); }
+  else if (m.type === 'rclick') {
+    const p = screen.getCursorScreenPoint(), to = inside && island.isVisible() ? island : overlayOpen ? overlay : null;
+    if (to) { const b = to.getBounds(); to.webContents.send('drag-click', { x: p.x - b.x, y: p.y - b.y }); }
+  }
   else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
   else if (m.type === 'shot') setTimeout(clipShot, 350);
@@ -317,7 +324,8 @@ function relocate(from, dir) {
 }
 const moveError = e => { log('move', e.code, e.message); return bad(denied(e) ? 'Taşınamadı: dosya kullanımda ya da yönetici izni gerekiyor' : e.code === 'EBUSY' ? 'Dosya şu an kullanımda' : 'Taşınamadı'); };
 let lastMove = null;
-ipcMain.handle('drop-on', async (_, how, src, dst) => {
+ipcMain.handle('drop-on', async (_, how, src, dst, outside) => {
+  if (outside && how === 'into' && typeof src === 'string' && path.isAbsolute(src) && path.parse(src).root !== src) opened.add(src); // Gezgin'den bırakılan dosya
   if (!allowed(src) || !fs.existsSync(src) || !(allowed(dst) || folders.has(dst)) || !fs.existsSync(dst) || src === dst) return bad('Dosya bulunamadı');
   if (how === 'with') {
     let target = dst, args = [];
@@ -413,7 +421,7 @@ function openOverlay() {
   if (Date.now() - closedAt < 400) return; // düğmeye basmak odağı alıp zaten kapattı
   readApps();
   overlayOpen = true;
-  overlay.show(); overlay.focus();
+  if (dragging) overlay.showInactive(); else { overlay.show(); overlay.focus(); } // sürükleme sürerken odağı çalma, sürükleme kopmasın
   island.moveTop();
   const ib = island.getBounds(), ob = overlay.getBounds();
   overlay.webContents.send('open', { x: ib.x + W / 2 - ob.x, y: ib.y - ob.y + 16 });
@@ -708,3 +716,4 @@ ipcMain.on('quit', () => app.quit());
 app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); if (helper) { try { helper.stdin.end(); } catch {} } }); // yardımcı kapanırken masaüstü simgelerini geri getirir
 app.on('window-all-closed', () => app.quit());
 process.on('uncaughtException', e => log('main', e.stack || e));
+module.exports = { onHelper };

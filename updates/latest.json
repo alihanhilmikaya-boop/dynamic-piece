@@ -1,8 +1,8 @@
 {
-  "version": "0.6.0",
-  "file": "app-0.6.0.json.gz",
-  "size": 115174,
-  "sha256": "2e93b4be44c7e44cf9c8ddec01bfe4cd0567b8ac1822abd66d66305ca93ae7e9",
-  "notes": "Dosyalar artık tahtada açılıyor",
+  "version": "0.7.0",
+  "file": "app-0.7.0.json.gz",
+  "size": 118669,
+  "sha256": "3b5722819d74cdf451977aeec1f8775227dca527d566399734b0ca6054214e67",
+  "notes": "Sürüklerken sağ tıkla tıklama",
   "minEngine": 45
 }

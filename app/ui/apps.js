@@ -112,6 +112,16 @@ function swing(t) { // raptiyesi çıkmış kâğıt gibi, hıza göre hafifçe 
 }
 function zone(x, y) { const hit = p => { const r = p.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }; return hit(board) ? 'board' : hit(list) ? 'list' : ''; }
 addEventListener('pointerup', e => { if (drag) endDrag(e); });
+// Bir şey tutarken sağ tuş tıklama yerine geçer: düğmelere basar, klasörleri açar
+function dragClick(x, y) {
+  const e = document.elementFromPoint(x, y); if (!e) return; tapRing(x, y); const b = e.closest('button'), n = e.closest('.card,.row,.fitem');
+  if (b && !b.disabled) return b.click(); const a = n && byPath(n.dataset.path); if (!a || !a.dir || (drag && drag.a.path === a.path)) return;
+  if (n.classList.contains('fitem')) { const w = wins.find(q => q.el.contains(n)); if (w) goDir(w, a.path); } else openItem(a.path, n);
+}
+let tapped = 0;
+addEventListener('mousedown', e => { if (e.button === 2 && drag && drag.live) { e.preventDefault(); e.stopPropagation(); tapped = Date.now(); dragClick(e.clientX, e.clientY); } }, true);
+addEventListener('contextmenu', e => { if (drag || Date.now() - tapped < 600) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+dp.on('drag-click', p => dragClick(p.x, p.y));
 addEventListener('pointercancel', () => { if (drag) endDrag(null); });
 function endDrag(e) {
   const d = drag, spot = d.live && e ? takeSpot() : (takeSpot(), null); drag = null; document.body.classList.remove('lifting'); wins.forEach(w => { if (w.stale) loadDir(w); }); board.classList.remove('target'); list.classList.remove('target'); d.n.classList.remove('lifted'); d.n.style.visibility = '';
@@ -143,10 +153,12 @@ function pinNew(p, at) { // boş bir yere, sırayla
 }
 $('#gather').onclick = () => { const back = pins.filter(c => c.desk); pins = []; apps = [...apps, ...back].sort((a, b) => a.name.localeCompare(b.name, 'tr')); render(); saveBoard(); };
 // Raftan sürüklenen dosyalar da tahtaya oturur
-addEventListener('dragover', e => { e.preventDefault(); const ok = [...e.dataTransfer.types].includes('Files') && zone(e.clientX, e.clientY) === 'board'; e.dataTransfer.dropEffect = ok ? 'copy' : 'none'; board.classList.toggle('target', ok); });
-addEventListener('dragleave', e => { if (!e.relatedTarget) board.classList.remove('target'); });
+addEventListener('dragover', e => { e.preventDefault(); const has = [...e.dataTransfer.types].includes('Files'), hot = has && trackSpot(e.clientX, e.clientY, { path: '', dir: false, exe: true }), ok = has && !hot && !(spotNow && spotNow.block) && zone(e.clientX, e.clientY) === 'board'; e.dataTransfer.dropEffect = ok || hot ? 'copy' : 'none'; board.classList.toggle('target', ok); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) { board.classList.remove('target'); takeSpot(); } });
 addEventListener('drop', e => {
-  e.preventDefault(); board.classList.remove('target'); if (zone(e.clientX, e.clientY) !== 'board') return;
+  e.preventDefault(); board.classList.remove('target'); const spot = takeSpot(), into = spot && spot.do === 'into' && [...e.dataTransfer.files].map(f => dp.pathOf(f)).filter(Boolean); if (spot && spot.do === 'none') return;
+  if (into) return void (async () => { let n = 0; for (const p of into) { const r = await dp.invoke('drop-on', 'into', p, spot.path, true); if (r.ok) { n++; for (const m of r.moves) follows(m.from, m.to); } else note(r.error); } if (n) note(n === 1 ? base(into[0]) + ', ' + base(spot.path) + ' içinde' : n + ' dosya ' + base(spot.path) + ' içinde', n === 1 ? undoMove : undefined); })();
+  if (zone(e.clientX, e.clientY) !== 'board') return;
   const b = cards.getBoundingClientRect();
   [...e.dataTransfer.files].forEach((f, i) => { const p = dp.pathOf(f); if (p) dp.send('board-add', p, Math.max(0, Math.min(1, (e.clientX + i * 26 - b.left - 78) / (b.width - CARD - 32))), Math.max(0, Math.min(1, (e.clientY + i * 26 - b.top - 52) / (b.height - CARD - 24)))); });
 });

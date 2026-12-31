@@ -82,12 +82,53 @@ public static class DPNative
     // Gezgin'den ya da masaustunden dosya suruklenirken Windows suruklenen resmi ayri bir pencerede cizer
     public static bool FileDrag()
     {
-        if (((GetAsyncKeyState(1) | GetAsyncKeyState(2)) & 0x8000) == 0) return false;
+        if (!Buttons()) { held = false; heldFile = false; return false; }
+        if (held) return heldFile; // tus birakilana kadar ayni surukleme
         IntPtr img = FindWindow("SysDragImage", null);
         if (img == IntPtr.Zero || !IsWindowVisible(img)) return false;
+        held = true;
         var name = new StringBuilder(64); GetClassName(GetForegroundWindow(), name, 64);
         string c = name.ToString();
-        return c == "CabinetWClass" || c == "ExploreWClass" || c == "Progman" || c == "WorkerW" || c == "#32770";
+        heldFile = c == "CabinetWClass" || c == "ExploreWClass" || c == "Progman" || c == "WorkerW" || c == "#32770";
+        return heldFile;
+    }
+    static bool held, heldFile;
+    public static bool Held() { return held; }
+    public static bool Buttons() { return ((GetAsyncKeyState(1) | GetAsyncKeyState(2)) & 0x8000) != 0; }
+
+    // Surukleme surerken Dynamic Piece ustundeki sag tik: Windows gorurse suruklemeyi iptal eder,
+    // o yuzden yakalanip tiklama olarak bildirilir. Kanca yalnizca surukleme boyunca vardir.
+    static uint owner, hookThread; static int clicks; static bool eatUp; static HookProc proc;
+    public static int Clicks() { return System.Threading.Interlocked.Exchange(ref clicks, 0); }
+    public static void Hook(bool on, int ownerPid)
+    {
+        if (!on) { uint id = hookThread; hookThread = 0; if (id != 0) PostThreadMessage(id, 0x0012, IntPtr.Zero, IntPtr.Zero); return; }
+        if (hookThread != 0) return;
+        owner = (uint)ownerPid; clicks = 0; eatUp = false;
+        var ready = new System.Threading.ManualResetEvent(false);
+        var t = new System.Threading.Thread(delegate()
+        {
+            MSG m; PeekMessage(out m, IntPtr.Zero, 0, 0, 0); hookThread = GetCurrentThreadId();
+            proc = OnMouse; IntPtr h = SetWindowsHookEx(14, proc, GetModuleHandle(null), 0); ready.Set();
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+            if (h != IntPtr.Zero) UnhookWindowsHookEx(h);
+        });
+        t.IsBackground = true; t.Start(); ready.WaitOne(1000);
+    }
+    static IntPtr OnMouse(int code, IntPtr w, IntPtr l)
+    {
+        if (code >= 0)
+        {
+            int msg = w.ToInt32();
+            if (msg == 0x0205 && eatUp) { eatUp = false; return new IntPtr(1); }
+            if (msg == 0x0204 && (GetAsyncKeyState(1) & 0x8000) != 0)
+            {
+                var pt = (POINT)Marshal.PtrToStructure(l, typeof(POINT)); uint pid;
+                GetWindowThreadProcessId(WindowFromPoint(pt), out pid);
+                if (pid == owner) { eatUp = true; System.Threading.Interlocked.Increment(ref clicks); return new IntPtr(1); }
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, w, l);
     }
 
     // --- Ekran goruntusu: panoya yeni bir resim dustu ve onu bir ekran goruntusu araci koydu ---
@@ -330,6 +371,18 @@ public static class DPNative
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, uint pid);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")] static extern bool QueryFullProcessImageName(IntPtr p, int f, StringBuilder s, ref int n);
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr h; public uint m; public IntPtr w, l; public uint t; public POINT p; public uint extra; }
+    delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW")] static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr mod, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int c, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint = "GetMessageW")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")] static extern bool PeekMessage(out MSG m, IntPtr h, uint a, uint b, uint r);
+    [DllImport("user32.dll", EntryPoint = "PostThreadMessageW")] static extern bool PostThreadMessage(uint t, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW")] static extern IntPtr GetModuleHandle(string n);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -439,13 +492,15 @@ function Restore-Item2([string]$path) {
     $false
 }
 
-$iconsShown = $true; $lastFg = ''; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''
+$iconsShown = $true; $lastFg = ''; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $clock = [Diagnostics.Stopwatch]::StartNew(); $nextMedia = 0; $nextDesk = 0
 $read = $in.ReadLineAsync()
 try {
     while ($true) {
-        if ($read.Wait(70)) {
+        # Bosken seyrek, tam ekran oyunda cok seyrek; yalnizca bir sey suruklenirken sik bak
+        $pause = if ($holding) { 30 } elseif ($lastFg -eq 'full') { 1000 } elseif ([DPNative]::Buttons()) { 80 } else { 250 }
+        if ($read.Wait($pause)) {
             $line = $read.Result
             if ($null -eq $line) { break }
             $read = $in.ReadLineAsync()
@@ -491,7 +546,7 @@ try {
         $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
         if ([DPNative]::NewShot($OwnerPid)) { Send 'shot' $true }
         if ($now -ge $nextVol) {
-            $nextVol = $now + 450
+            $nextVol = $now + $(if ($mixer) { 450 } elseif ($lastFg -eq 'full') { 5000 } else { 1200 })
             try {
                 $v = [DPNative]::Master(); $k = "$($v[0])|$($v[1])"
                 if ($k -ne $lastVol) { $lastVol = $k; Send 'volume' @{ level = $v[0]; muted = ($v[1] -eq 1) } }
@@ -505,19 +560,21 @@ try {
             } catch { if ("$_" -ne $audioError) { $audioError = "$_"; Send 'log' ("karistirici: " + $_) } }
         }
         if ([DPNative]::FileDrag()) { $dragSeen++ } else { $dragSeen = 0 }
+        if ([DPNative]::Held() -ne $holding) { $holding = -not $holding; [DPNative]::Hook($holding, $OwnerPid); Send 'holding' $holding }
+        if ($holding) { for ($c = [DPNative]::Clicks(); $c -gt 0; $c--) { Send 'rclick' $true } }
         if (($dragSeen -ge 2) -ne $dragOn) { $dragOn = -not $dragOn; Send 'drag' $dragOn }
         if ($now -ge $nextFg) {
-            $nextFg = $now + 180
+            $nextFg = $now + 240
             $fg = [DPNative]::Foreground($OwnerPid)
             if ($fg -and $fg -ne $lastFg) { $lastFg = $fg; Send 'fg' $fg }
         }
         if ($now -ge $nextBin) {
-            $nextBin = $now + 3000
+            $nextBin = $now + $(if ($lastFg -eq 'full') { 60000 } else { 8000 })
             $n = [DPNative]::BinCount()
             if ($n -ne $lastBin) { $lastBin = $n; Send 'bin' $n }
         }
         if ($now -ge $nextMedia) {
-            $nextMedia = $now + 900
+            $nextMedia = $now + $(if ($lastFg -eq 'full') { 4000 } elseif ($hadMedia) { 950 } else { 2000 })
             try { Update-Media } catch { if ("$_" -ne $lastError) { $lastError = "$_"; Send 'log' ("medya: " + $_) } }
         }
         if ($now -ge $nextDesk) { $nextDesk = $now + 3000; if (-not $iconsShown) { [DPNative]::DesktopIcons($false) } }

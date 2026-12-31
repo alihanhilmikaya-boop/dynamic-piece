@@ -69,5 +69,5 @@ function confirm() {
     return true;
   } catch { return false; }
 }
-function init(o) { notify = o.notify; log = o.log; setTimeout(() => check(), 8000); setInterval(() => check(), 2 * 3600e3); }
+function init(o) { notify = o.notify; log = o.log; } // kendiliğinden bakmaz; yalnızca ayarlardaki düğmeyle
 module.exports = { VERSION, init, check, install, confirm, state: () => state };

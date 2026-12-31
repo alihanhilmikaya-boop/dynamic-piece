@@ -16,3 +16,7 @@ function springEasing(k, c, dur) {
   p[48] = 1; return `linear(${p.join(',')})`;
 }
 function el(tag, cls, ...kids) { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids); return e; }
+function tapRing(x, y) { // görünmeyen tıklamaya küçük bir karşılık
+  const r = el('i', 'tap'); r.style.cssText = `position:fixed;z-index:99;left:${x - 17}px;top:${y - 17}px;width:34px;height:34px;border-radius:50%;border:2px solid #fff;pointer-events:none`;
+  document.body.append(r); r.animate({ transform: ['scale(.4)', 'scale(1.25)'], opacity: [.9, 0] }, { duration: 380, easing: 'cubic-bezier(.22,1,.36,1)' }).onfinish = () => r.remove();
+}
