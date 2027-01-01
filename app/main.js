@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const updater = require('./updater');
 const files = require('./files');
+const dockTool = require('./dock');
 
 const WIN = process.platform === 'win32';
 const W = 860, H = 380; // çentiğin penceresi; görünen şekil bunun içinde
@@ -23,7 +24,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {} };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -39,6 +40,7 @@ function load() {
     if (Array.isArray(d.shelf)) store.shelf = d.shelf;
     if (Array.isArray(d.clips)) store.clips = d.clips;
     if (d.days && typeof d.days === 'object') for (const [k, v] of Object.entries(d.days)) if (/^\d{1,2}-\d{1,2}$/.test(k) && typeof v === 'string') store.days[k] = v.slice(0, 60);
+    if (Array.isArray(d.dock)) store.dock = d.dock.filter(x => x && typeof x.path === 'string' && typeof x.name === 'string');
     if (d.timer && Number.isFinite(d.timer.dur)) store.timer = d.timer;
     if (d.shot && typeof d.shot.path === 'string') store.shot = d.shot;
     if (Array.isArray(d.board)) store.board = d.board.filter(c => c && typeof c.path === 'string');
@@ -71,6 +73,7 @@ function place() {
   island.setBounds({ x: Math.round(d.bounds.x + (d.bounds.width - W) / 2), y: d.bounds.y, width: W, height: H });
   const a = d.workArea;
   // 1 piksel kısa: Windows bunu tam ekran uygulama sanmasın
+  placeDock();
   overlay.setBounds({ x: a.x, y: a.y, width: a.width, height: a.height - 1 });
 }
 
@@ -93,6 +96,8 @@ function start() {
   startHelper();
   readApps();
   watchDesktops();
+  if (!store.dock) { store.dock = dockTool.seed(appItems); save(); }
+  startDock();
   watchShots();
   if (store.shot) retireShot(false);
   (function loop() { trackCursor(); setTimeout(loop, !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
@@ -104,6 +109,7 @@ function start() {
 // dosya sürüklerken de çalışır.
 let far = false, dragging = false;
 function trackCursor() {
+  trackDock();
   if (!island.isVisible()) return;
   const p = screen.getCursorScreenPoint(), b = island.getBounds();
   const x = p.x - b.x, y = p.y - b.y;
@@ -138,8 +144,61 @@ function setForeground(state) {
   foreground = state;
   if (state === 'full' && !overlayOpen) { island.hide(); inside = false; applyMouse(); setKeys(false); island.webContents.send('hover', false); }
   else if (!island.isVisible()) { island.showInactive(); island.setAlwaysOnTop(true, 'screen-saver'); }
-  island.webContents.send('foreground', state);
+  island.webContents.send('foreground', state); showDock();
 }
+
+// ---------- Dock ----------
+const DW = 1400, DH = 420;
+let dockWin = null, dockReady = false, dockHit = { x: 0, y: 0, w: 0, h: 0 }, dockOver = false, dockShown = false, dockEdge = 0, dockAway = 0, windows = null, peekUntil = 0;
+function startDock() {
+  if (!store.settings.dock || dockWin) return;
+  dockWin = makeWindow({ width: DW, height: DH, focusable: false }, 'dock.html'); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.setIgnoreMouseEvents(true); placeDock();
+  dockWin.webContents.on('render-process-gone', () => { dockReady = false; syncTaskbar(); });
+  dockWin.once('ready-to-show', () => { if (dockWin) dockWin.showInactive(); });
+  tell('dock', '1'); for (const p of store.dock) wantIcon(p.path);
+}
+function stopDock() {
+  if (!dockWin) return; tell('dock', '0'); const w = dockWin; dockWin = null; dockReady = dockShown = dockOver = false; windows = null; syncTaskbar(); w.destroy();
+}
+function placeDock() { if (!dockWin) return; const b = screen.getPrimaryDisplay().bounds, w = Math.min(DW, b.width); dockWin.setBounds({ x: Math.round(b.x + (b.width - w) / 2), y: b.y + b.height - DH, width: w, height: DH }); }
+function sendDock() {
+  if (!dockWin || !dockReady) return; const l = dockTool.build(store.dock, windows || []);
+  for (const i of l) wantIcon(i.id); dockWin.webContents.send('dock', l.map(i => ({ ...i, icon: iconCache.get(i.id) || null }))); showDock();
+}
+// Windows çubuğu ancak Dock gerçekten çalışıyorken gizlenir; Dock kapanır ya da bozulursa hemen geri gelir
+let barNow = true;
+function syncTaskbar() {
+  const show = !(dockWin && dockReady && windows && store.settings.hideTaskbar && Date.now() > peekUntil);
+  if (show !== barNow) { barNow = show; tell('taskbar', show ? '1' : '0'); }
+}
+function showDock() {
+  if (!dockWin || !dockReady) return; const busy = foreground === 'full' || overlayOpen || Date.now() < peekUntil;
+  const on = !busy && (!store.settings.autoHide || foreground === 'desktop' || dockOver || dockEdge > 5);
+  if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) dockWin.moveTop(); }
+}
+function trackDock() {
+  if (!dockWin || !dockReady || foreground === 'full') return; const p = screen.getCursorScreenPoint(), b = dockWin.getBounds(), x = p.x - b.x, y = p.y - b.y;
+  const now = dockShown && x >= dockHit.x && x <= dockHit.x + dockHit.w && y >= dockHit.y && y <= DH;
+  if (y >= DH - 2 && Math.abs(x - b.width / 2) < 420) dockEdge++; else if (!now) dockEdge = 0; // alt kenarda kısa bir bekleyiş Dock'u çağırır
+  if (now !== dockOver) { dockOver = now; dockWin.setIgnoreMouseEvents(!now); dockWin.webContents.send('dock-hover', now); dockAway = Date.now(); }
+  if (!now && dockShown && Date.now() - dockAway < 380) return; showDock();
+}
+ipcMain.on('dock-ready', () => { dockReady = true; sendDock(); syncTaskbar(); showDock(); });
+ipcMain.on('dock-hit', (_, r) => { if (r && Number.isFinite(r.x + r.y + r.w + r.h)) dockHit = r; });
+const dockHas = id => store.dock.some(p => p.path === id) || (windows || []).some(w => id === (w.app ? 'shell:AppsFolder\\' + w.app : w.path));
+ipcMain.on('dock-act', (_, act, v) => {
+  if (act === 'launch' && typeof v === 'string' && dockHas(v)) { const r = dockTool.launch(v); if (r && r.then) r.then(e => { if (e) log('dock launch', e); }); }
+  else if (['focus', 'min', 'close'].includes(act) && (windows || []).some(w => w.h === v)) tell('w' + act, v);
+  else if (act === 'taskbar') { // Windows çubuğunu kısa süre göster; fare alttan uzaklaşınca geri sakla
+    peekUntil = Date.now() + 60000; syncTaskbar(); showDock(); let away = 0;
+    const t = setInterval(() => { const b = screen.getPrimaryDisplay().bounds, low = screen.getCursorScreenPoint().y > b.y + b.height * .45; away = low ? 0 : away + 1; if (away > 6 || Date.now() > peekUntil) { clearInterval(t); peekUntil = 0; syncTaskbar(); showDock(); } }, 500);
+  }
+});
+ipcMain.on('dock-pin', (_, id, on, name) => {
+  if (typeof id !== 'string' || (on && !dockHas(id))) return;
+  store.dock = on ? [...store.dock.filter(p => p.path !== id), { path: id, name: String(name || dockTool.title(id)).slice(0, 80) }] : store.dock.filter(p => p.path !== id); save(); sendDock();
+});
+ipcMain.on('dock-order', (_, ids) => { if (!Array.isArray(ids)) return; store.dock.sort((a, b) => ids.indexOf(a.path) - ids.indexOf(b.path)); save(); sendDock(); });
 
 // ---------- Windows yardımcısı (müzik, simgeler, masaüstü) ----------
 let helperRestarts = 0;
@@ -165,6 +224,7 @@ function startHelper() {
   helper.on('error', e => log('helper spawn', e.message));
   helper.on('exit', code => {
     helper = null;
+    barNow = true; windows = null;
     if (quitting) return;
     log('helper exit', code);
     iconWaiting.clear();
@@ -172,6 +232,7 @@ function startHelper() {
     if (helperRestarts++ < 5) setTimeout(startHelper, 2000);
   });
   tell('desktop', store.settings.hideIcons ? '0' : '1');
+  if (dockWin) { tell('dock', '1'); for (const p of store.dock) wantIcon(p.path); }
   if (store.settings.messages) tell('notif', '1');
   for (const s of store.shelf) wantIcon(s.path);
   for (const a of [...appItems, ...store.board]) wantIcon(a.path);
@@ -191,6 +252,7 @@ function onHelper(m) {
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
   else if (m.type === 'shot') setTimeout(clipShot, 350);
   else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); }
+  else if (m.type === 'windows') { windows = [].concat(m.data || []); sendDock(); syncTaskbar(); }
   else if (m.type === 'notif') { const d = m.data; if (d && store.settings.messages && island.isVisible()) island.webContents.send('msg', store.settings.hideMessage && !d.call ? { ...d, body: 'Yeni mesaj' } : d); }
   else if (['notif-gone', 'notif-call', 'notif-did'].includes(m.type)) island.webContents.send(m.type, m.data);
   else if (m.type === 'notif-state') { notifState = m.data; island.webContents.send('notif-state', notifState); }
@@ -203,7 +265,7 @@ function onHelper(m) {
     const p = iconWaiting.get(String(m.id)); iconWaiting.delete(String(m.id));
     if (!p || !m.data) return;
     iconCache.set(p, 'data:image/png;base64,' + m.data); if (folders.size) overlay.webContents.send('icon', p, iconCache.get(p));
-    clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); if (mixer) sendMixer(); }, 60);
+    clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); sendDock(); if (mixer) sendMixer(); }, 60);
   }
 }
 let iconTimer;
@@ -388,6 +450,7 @@ ipcMain.handle('item', async (_, action, p, arg) => {
     if (r.done.length) { store.board = store.board.filter(c => c.path !== p); save(); readApps(); return { ok: true }; }
     return helper && path.dirname(p) !== app.getPath('desktop') ? withPermission('delete', p) : bad('Silinemedi, dosya kullanımda olabilir');
   }
+  if (action === 'dock') { if (!store.dock.some(d => d.path === p)) { store.dock.push({ path: p, name: label(path.basename(p)) }); save(); sendDock(); } return { ok: true }; }
   if (action === 'shelf') { addFiles([p]); return { ok: true }; }
   if (action === 'reveal') {
     let target = p;
@@ -425,7 +488,7 @@ function openOverlay() {
   if (overlayOpen) return closeOverlay();
   if (Date.now() - closedAt < 400) return; // düğmeye basmak odağı alıp zaten kapattı
   readApps();
-  overlayOpen = true;
+  overlayOpen = true; showDock();
   if (dragging) overlay.showInactive(); else { overlay.show(); overlay.focus(); } // sürükleme sürerken odağı çalma, sürükleme kopmasın
   island.moveTop();
   const ib = island.getBounds(), ob = overlay.getBounds();
@@ -435,7 +498,7 @@ function openOverlay() {
 let closedAt = 0;
 function closeOverlay(launch) {
   if (!overlayOpen) return;
-  overlayOpen = false; closedAt = Date.now();
+  overlayOpen = false; closedAt = Date.now(); showDock();
   overlay.webContents.send('close', launch || null);
   island.webContents.send('overlay', false);
 }
@@ -732,6 +795,8 @@ ipcMain.on('setting', (_, key, val) => {
   val = !!val;
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: val });
   else if (key in store.settings) { store.settings[key] = val; save(); }
+  if (key === 'dock') { if (val) startDock(); else stopDock(); }
+  if (key === 'hideTaskbar') syncTaskbar();
   if (key === 'messages') { if (!val) notifState = ''; tell('notif', val ? '1' : '0'); }
   if (key === 'hideIcons') tell('desktop', val ? '0' : '1');
   sendSettings();

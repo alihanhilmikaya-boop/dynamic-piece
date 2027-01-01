@@ -1,8 +1,8 @@
 {
-  "version": "0.8.0",
-  "file": "app-0.8.0.json.gz",
-  "size": 131295,
-  "sha256": "0e096420e0378e04a6e712c60b5257dc71aed640518e5c96f0581754e0c928a6",
-  "notes": "WhatsApp ve Discord mesajları",
+  "version": "0.9.0",
+  "file": "app-0.9.0.json.gz",
+  "size": 144261,
+  "sha256": "ac2f440773a00837220e402fa90e5651f268a97334feae1ff11d7cf36364ebd6",
+  "notes": "Yeni Dock",
   "minEngine": 45
 }

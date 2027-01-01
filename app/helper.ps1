@@ -208,6 +208,67 @@ public static class DPNative
             if (string.Equals((string)s[0], id, StringComparison.OrdinalIgnoreCase)) { var v = (ISimpleAudioVolume)s[1]; if (value >= 0) v.SetMasterVolume(f, ref none); if (mute >= 0) v.SetMute(mute == 1, ref none); }
     }
 
+    // --- Dock: gorev cubugunda gorunecek pencereler ---
+    static readonly System.Collections.Generic.Dictionary<string, string> names = new System.Collections.Generic.Dictionary<string, string>();
+    static IntPtr lastApp;
+    // Her satir: pencere, baslik, program yolu, paket kimligi, ad, onde mi, simge durumunda mi
+    public static string[][] Windows(int ownerPid)
+    {
+        var list = new System.Collections.Generic.List<string[]>();
+        IntPtr fg = GetForegroundWindow(); uint fp; GetWindowThreadProcessId(fg, out fp); if (fp != (uint)ownerPid) lastApp = fg;
+        EnumWindows(delegate(IntPtr h, IntPtr l)
+        {
+            if (!IsWindowVisible(h)) return true;
+            int ex = GetWindowLong(h, -20); bool force = (ex & 0x00040000) != 0;
+            if ((ex & 0x00000080) != 0 || ((ex & 0x08000000) != 0 && !force) || (GetWindow(h, 4) != IntPtr.Zero && !force)) return true;
+            int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+            uint pid; GetWindowThreadProcessId(h, out pid); if (pid == (uint)ownerPid) return true;
+            int n = GetWindowTextLength(h); if (n == 0) return true;
+            var t = new StringBuilder(n + 1); GetWindowText(h, t, n + 1);
+            string path = ExePath(pid); if (path == "") return true;
+            string file = Path.GetFileName(path).ToLowerInvariant(), id = "";
+            if (file == "applicationframehost.exe") { id = WindowAppId(h); if (id == "") return true; }
+            else if (path.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0) id = ProcessAppId(pid);
+            if (file == "textinputhost.exe" || file == "shellexperiencehost.exe" || file == "startmenuexperiencehost.exe" || file == "searchhost.exe") return true;
+            string name;
+            if (!names.TryGetValue(id + path, out name))
+            {
+                name = file == "applicationframehost.exe" ? t.ToString() : "";
+                if (name == "") try { name = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileDescription; } catch (Exception) { }
+                if (string.IsNullOrWhiteSpace(name)) name = Path.GetFileNameWithoutExtension(path);
+                names[id + path] = name = name.Trim();
+            }
+            list.Add(new string[] { h.ToInt64().ToString(), t.ToString(), path, id, name, h == lastApp ? "1" : "0", IsIconic(h) ? "1" : "0" });
+            return true;
+        }, IntPtr.Zero);
+        list.Sort(delegate(string[] a, string[] b) { return long.Parse(a[0]).CompareTo(long.Parse(b[0])); }); // sira her bakista degismesin
+        return list.ToArray();
+    }
+    static string ProcessAppId(uint pid)
+    {
+        IntPtr p = OpenProcess(0x1000, false, pid); if (p == IntPtr.Zero) return "";
+        try { uint n = 256; var b = new StringBuilder(256); return GetApplicationUserModelId(p, ref n, b) == 0 ? b.ToString() : ""; } finally { CloseHandle(p); }
+    }
+    static string WindowAppId(IntPtr h)
+    {
+        Guid iid = typeof(IPropertyStore).GUID; IPropertyStore s; if (SHGetPropertyStoreForWindow(h, ref iid, out s) != 0 || s == null) return "";
+        var k = new PROPKEY(); k.id = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); k.pid = 5; PROPVAR v;
+        try { if (s.GetValue(ref k, out v) != 0) return ""; string r = v.vt == 31 ? Marshal.PtrToStringUni(v.p) : ""; PropVariantClear(ref v); return r ?? ""; } finally { Marshal.ReleaseComObject(s); }
+    }
+    public static void Focus(long handle)
+    {
+        var h = new IntPtr(handle); if (!IsWindow(h)) return; if (IsIconic(h)) ShowWindowAsync(h, 9);
+        keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero); // bos tus: Windows one getirmeye izin versin
+        if (!SetForegroundWindow(h) || GetForegroundWindow() != h)
+        {
+            uint x; uint a = GetWindowThreadProcessId(GetForegroundWindow(), out x), me = GetCurrentThreadId();
+            AttachThreadInput(me, a, true); BringWindowToTop(h); SetForegroundWindow(h); AttachThreadInput(me, a, false);
+        }
+    }
+    public static void Minimize(long handle) { ShowWindowAsync(new IntPtr(handle), 6); }
+    public static void Close(long handle) { PostMessage(new IntPtr(handle), 0x0010, IntPtr.Zero, IntPtr.Zero); } // kibar kapatma: kaydetme sorusu cikar
+    public static void Taskbar(bool show) { IntPtr t = FindWindow("Shell_TrayWnd", null); if (t != IntPtr.Zero && IsWindowVisible(t) != show) ShowWindow(t, show ? 5 : 0); }
+
     public static long BinCount()
     {
         var q = new RBINFO(); q.size = Marshal.SizeOf(typeof(RBINFO));
@@ -383,6 +444,21 @@ public static class DPNative
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW")] static extern IntPtr GetModuleHandle(string n);
+    [StructLayout(LayoutKind.Sequential)] struct PROPKEY { public Guid id; public uint pid; }
+    [StructLayout(LayoutKind.Sequential)] struct PROPVAR { public ushort vt, r1, r2, r3; public IntPtr p, p2; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore { [PreserveSig] int GetCount(out uint n); [PreserveSig] int GetAt(uint i, out PROPKEY k); [PreserveSig] int GetValue(ref PROPKEY k, out PROPVAR v); }
+    [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr h, ref Guid iid, out IPropertyStore s);
+    [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVAR v);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern int GetApplicationUserModelId(IntPtr p, ref uint n, StringBuilder s);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int c);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -586,6 +662,7 @@ function Update-Notifs {
     }
 }
 
+$dock = $false; $barHidden = $false; $nextDock = 0; $lastDock = $null; $dockErr = ''
 $iconsShown = $true; $lastFg = ''; $nextNotif = 0; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $clock = [Diagnostics.Stopwatch]::StartNew(); $nextMedia = 0; $nextDesk = 0
@@ -617,6 +694,11 @@ try {
                         }
                         Send 'notif-did' @{ id = $a[1]; ok = $ok }
                     }
+                    'dock' { $dock = $a[1] -eq '1'; $lastDock = $null; $nextDock = 0 }
+                    'taskbar' { $barHidden = $a[1] -eq '0'; [DPNative]::Taskbar(-not $barHidden) }
+                    'wfocus' { [DPNative]::Focus([long]$a[1]); $nextDock = 0 }
+                    'wmin' { [DPNative]::Minimize([long]$a[1]); $nextDock = 0 }
+                    'wclose' { [DPNative]::Close([long]$a[1]); $nextDock = $clock.ElapsedMilliseconds + 250 }
                     'mixer' { $mixer = $a[1] -eq '1'; $nextMix = 0 }
                     'setvol' { [DPNative]::SetVolume($a[1], [double]::Parse($a[2], $inv), [int]$a[3]); $nextVol = $clock.ElapsedMilliseconds + 400; $nextMix = $clock.ElapsedMilliseconds + 700 }
                     'shellop' { [DPNative]::ShellOp($a[1], $a[2], $a[3]) }
@@ -648,6 +730,17 @@ try {
         }
         $now = $clock.ElapsedMilliseconds
         $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
+        if ($dock -and $lastFg -ne 'full' -and $now -ge $nextDock) {
+            $nextDock = $now + 700
+            try {
+                $w = [DPNative]::Windows($OwnerPid); $k = ($w | ForEach-Object { $_ -join '|' }) -join "`n"
+                if ($k -ne $lastDock) {
+                    $lastDock = $k
+                    Send 'windows' @(foreach ($s in $w) { @{ h = $s[0]; title = $s[1]; path = $s[2]; app = $s[3]; name = $s[4]; active = ($s[5] -eq '1'); min = ($s[6] -eq '1') } })
+                }
+            } catch { if ("$_" -ne $dockErr) { $dockErr = "$_"; Send 'log' ("dock: " + $_) } }
+            if ($barHidden) { [DPNative]::Taskbar($false) }
+        }
         if ($notifOn -and $listener -and $now -ge $nextNotif) {
             $nextNotif = $now + $(if ($lastFg -eq 'full') { 3000 } elseif ($notifState -eq 'denied') { 5000 } else { 900 })
             try { Update-Notifs } catch { if ("$($_.Exception.GetType().Name)" -ne $notifErr) { $notifErr = "$($_.Exception.GetType().Name)"; Set-NotifState 'error'; Send 'log' ("bildirim: " + $_) } }
@@ -687,4 +780,4 @@ try {
         }
         if ($now -ge $nextDesk) { $nextDesk = $now + 3000; if (-not $iconsShown) { [DPNative]::DesktopIcons($false) } }
     }
-} finally { [DPNative]::DesktopIcons($true) }
+} finally { [DPNative]::DesktopIcons($true); if ($barHidden) { [DPNative]::Taskbar($true) } }

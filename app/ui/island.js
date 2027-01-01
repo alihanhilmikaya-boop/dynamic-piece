@@ -52,7 +52,7 @@ function layout() {
 }
 
 const talk = () => !!st.pulse && ['msg', 'call'].includes(st.pulse.kind), card = () => talk() ? [420, 96] : [350, 88];
-const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 324 : 216;
+const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 252 : 216;
 const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) * 42));
 
 // ---------- Aç / kapa ----------
