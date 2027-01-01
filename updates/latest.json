@@ -1,8 +1,8 @@
 {
-  "version": "0.7.2",
-  "file": "app-0.7.2.json.gz",
-  "size": 122309,
-  "sha256": "51db4e26932822aec6a8dc0fcf9aa6363984599474241687f3f6d54e25ded6ce",
-  "notes": "Özel günler ve bayramlar",
+  "version": "0.7.3",
+  "file": "app-0.7.3.json.gz",
+  "size": 124018,
+  "sha256": "1650dcb2ed39cefcea47f142133b42bd1cb60c17c833c633dd314a3bb118add6",
+  "notes": "Kendi özel günlerini ekle",
   "minEngine": 45
 }

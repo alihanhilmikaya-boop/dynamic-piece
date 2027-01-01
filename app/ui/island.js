@@ -56,12 +56,12 @@ const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) *
 
 // ---------- Aç / kapa ----------
 let openT, closeT;
-function open(view) { clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; paintClock(); if (st.view === 'clips') refreshPaste(); } layout(); }
-function close() { clearTimeout(openT); clearTimeout(closeT); st.open = false; st.dragging = false; if (document.activeElement) document.activeElement.blur(); layout(); if (['settings', 'volume', 'shot'].includes(st.view)) setTimeout(() => { if (!st.open) show('home'); }, 250);
+function open(view) { clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; calShift = 0; paintClock(); if (st.view === 'clips') refreshPaste(); } layout(); }
+function close() { if (st.editDay) st.editDay(true); clearTimeout(openT); clearTimeout(closeT); st.open = false; st.dragging = false; if (document.activeElement) document.activeElement.blur(); layout(); if (['settings', 'volume', 'shot'].includes(st.view)) setTimeout(() => { if (!st.open) show('home'); }, 250);
   if (st.shotUsed) { st.shotUsed = false; dp.invoke('shot-act', 'shelf'); } // işi biten görüntü rafa geçer
 }
 // Fare dışarıdaysa kapat; süren bir animasyon varsa onu bekle
-function leave() { clearTimeout(closeT); closeT = setTimeout(() => { if (!st.hover && !st.fileDrag) close(); }, Math.max(st.dragging ? 600 : 320, st.hold - Date.now())); }
+function leave() { clearTimeout(closeT); closeT = setTimeout(() => { if (!st.hover && !st.fileDrag && !st.editDay) close(); }, Math.max(st.dragging ? 600 : 320, st.hold - Date.now())); }
 dp.on('hover', on => {
   if (on) st.passed = false;
   st.hover = on; clearTimeout(openT); clearTimeout(closeT);
@@ -143,13 +143,23 @@ function paintClock() {
   const d = new Date(), z = n => String(n).padStart(2, '0'); roll($('#cTime'), z(d.getHours()) + ':' + z(d.getMinutes()));
   $('#cDate b').textContent = d.toLocaleDateString('tr', { weekday: 'long' }); $('#cDate span').textContent = d.toLocaleDateString('tr', { day: 'numeric', month: 'long' });
   if (!calHover) setDay(dayLine(d));
+  if (st.editDay) return;
   const key = d.toDateString() + calShift; if (key !== calKey) { calKey = key; paintCal(d); }
 }
+dp.on('days', m => { MINE = m; calKey = ''; paintClock(); });
+// Takvimde bir güne tıkla, adını yaz: kişisel özel gün olur. Boş bırakılırsa silinir.
+function editDay(u) {
+  const k = u.dataset.k, e = $('#cDay'), input = el('input'); if (st.editDay) st.editDay(false); setDay(null); e.className = 'on today'; e.append(el('span', '', u.dataset.say + ':'), input); u.classList.add('pick');
+  input.value = MINE[k] || ''; input.maxLength = 60; input.placeholder = 'Günün adı'; input.spellcheck = false; input.setAttribute('aria-label', u.dataset.say + ' için özel gün adı'); let done = false;
+  st.editDay = ok => { if (done) return; done = true; st.editDay = null; u.classList.remove('pick'); if (ok && input.value.trim() !== (MINE[k] || '')) dp.send('day-set', k, input.value); e.dataset.k = '-'; calHover = false; calKey = ''; paintClock(); if (!st.hover) leave(); };
+  input.onkeydown = v => { v.stopPropagation(); if (v.key === 'Enter') st.editDay(true); else if (v.key === 'Escape') st.editDay(false); }; input.onblur = () => st.editDay && st.editDay(true); input.focus(); input.select();
+}
+$('#cal').addEventListener('click', e => { const u = e.target.closest('u[data-k]'); if (u) editDay(u); });
 function setDay(s) { // özel günün adı; uzun adlar iki satıra iner, saat biraz küçülür
-  const e = $('#cDay'), key = s ? s.text + s.today : ''; if (e.dataset.k === key) return; e.dataset.k = key; e.textContent = s ? s.text : ''; e.className = s ? s.today ? 'on today' : 'on' : ''; $('.now').classList.remove('two');
+  if (st.editDay) return; const e = $('#cDay'), key = s ? s.text + s.today : ''; if (e.dataset.k === key) return; e.dataset.k = key; e.textContent = s ? s.text : ''; e.className = s ? s.today ? 'on today' : 'on' : ''; $('.now').classList.remove('two');
   if (s && e.scrollHeight > 26) $('.now').classList.add('two'); if (s && !REDUCED && st.open) e.animate({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' });
 }
-$('#cal').addEventListener('mouseover', e => { const t = e.target.dataset && e.target.dataset.day; calHover = !!t; if (t) setDay({ today: true, text: t }); else setDay(dayLine(new Date())); });
+$('#cal').addEventListener('mouseover', e => { const u = e.target.closest('u[data-k]'), t = u && u.dataset.day; calHover = !!u; if (u) setDay(t ? { today: true, text: t } : { today: false, text: u.dataset.say + ', eklemek için tıkla' }); else setDay(dayLine(new Date())); });
 $('#cal').addEventListener('mouseleave', () => { calHover = false; setDay(dayLine(new Date())); });
 function paintCal(d) {
   const first = new Date(d.getFullYear(), d.getMonth() + calShift, 1), days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), lead = (first.getDay() + 6) % 7, g = $('.cg');
@@ -157,12 +167,12 @@ function paintCal(d) {
   for (const w of ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz']) g.append(el('i', '', w)); for (let i = 0; i < lead; i++) g.append(el('u'));
   for (let n = 1; n <= days; n++) {
     const s = specials(new Date(first.getFullYear(), first.getMonth(), n)), u = el('u', [(lead + n - 1) % 7 > 4 && 'we', !calShift && n === d.getDate() && 'td', s.some(x => x.off) ? 'off' : s.length && 'sp'].filter(Boolean).join(' '), String(n));
-    if (s.length) u.dataset.day = n + ' ' + first.toLocaleDateString('tr', { month: 'long' }) + ': ' + s.map(x => x.name).join(' · '); g.append(u);
+    u.dataset.k = first.getMonth() + 1 + '-' + n; u.dataset.say = n + ' ' + first.toLocaleDateString('tr', { month: 'long' }); if (s.length) u.dataset.day = u.dataset.say + ': ' + s.map(x => x.name).join(' · '); g.append(u);
   }
 }
 // Takvimin üstünde tekerlek ayı değiştirir, bir süre sonra bugüne döner
 $('#cal').onwheel = e => {
-  const s = Math.sign(e.deltaY); if (!s || performance.now() - (calT?.at || 0) < 140) return; calShift += s; paintClock(); clearTimeout(calT?.id); calT = { at: performance.now(), id: setTimeout(() => { calShift = 0; paintClock(); }, 12000) };
+  const s = Math.sign(e.deltaY); if (st.editDay || !s || performance.now() - (calT?.at || 0) < 140) return; calShift += s; paintClock(); clearTimeout(calT?.id); calT = { at: performance.now(), id: setTimeout(function back() { if (st.editDay || calHover) { calT.id = setTimeout(back, 4000); return; } calShift = 0; paintClock(); }, 12000) };
   if (!REDUCED) $('.cg').animate({ opacity: [0, 1], transform: [`translateY(${s * 9}px)`, 'none'] }, { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' });
 };
 setInterval(() => { if (st.open) paintClock(); }, 1000);
@@ -292,7 +302,9 @@ async function pin() { const r = await dp.invoke('clip-pin'); if (r === 'file') 
 paste.onclick = pin;
 addEventListener('paste', e => { e.preventDefault(); if (st.open) { if (st.view !== 'clips') show('clips'); pin(); } });
 // Fare üstteyken Ctrl+V
-dp.on('paste', () => { open('clips'); st.hold = Date.now() + 1200; pin(); });
+dp.on('paste', async () => {
+  const a = document.activeElement; if (a && a.matches('input:not([type=checkbox])')) { const c = await dp.invoke('clip-peek'); if (c && c.kind === 'text') a.setRangeText(c.text.replace(/\s+/g, ' '), a.selectionStart, a.selectionEnd, 'end'); return; }
+  open('clips'); st.hold = Date.now() + 1200; pin(); });
 setInterval(() => { if (st.open && st.view === 'clips') refreshPaste(); }, 1000);
 dp.on('clips', list => {
   const rail = $('#clips .rail'), at = rail.scrollLeft; st.clips = list; rail.textContent = ''; rail.append(paste);

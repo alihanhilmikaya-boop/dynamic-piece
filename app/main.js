@@ -23,7 +23,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true }, shelf: [], clips: [], board: [], timer: null, shot: null };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {} };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -38,6 +38,7 @@ function load() {
     for (const k in store.settings) if (d.settings && typeof d.settings[k] === 'boolean') store.settings[k] = d.settings[k];
     if (Array.isArray(d.shelf)) store.shelf = d.shelf;
     if (Array.isArray(d.clips)) store.clips = d.clips;
+    if (d.days && typeof d.days === 'object') for (const [k, v] of Object.entries(d.days)) if (/^\d{1,2}-\d{1,2}$/.test(k) && typeof v === 'string') store.days[k] = v.slice(0, 60);
     if (d.timer && Number.isFinite(d.timer.dur)) store.timer = d.timer;
     if (d.shot && typeof d.shot.path === 'string') store.shot = d.shot;
     if (Array.isArray(d.board)) store.board = d.board.filter(c => c && typeof c.path === 'string');
@@ -542,6 +543,12 @@ ipcMain.handle('shot-act', async (_, act) => {
   return false;
 });
 
+// ---------- Kişisel özel günler: yalnızca bu bilgisayarda durur ----------
+ipcMain.on('day-set', (_, k, name) => {
+  if (!/^(1[0-2]|[1-9])-(3[01]|[12]\d|[1-9])$/.test(k)) return; name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (name) store.days[k] = name; else delete store.days[k]; save(); island.webContents.send('days', store.days);
+});
+
 // ---------- Zamanlayıcı ----------
 ipcMain.on('timer', (_, t) => { store.timer = t && Number.isFinite(t.dur) ? { dur: t.dur, end: Number(t.end) || 0, left: Number(t.left) || 0, paused: !!t.paused } : null; save(); });
 
@@ -647,7 +654,7 @@ function sendSettings() {
   island.webContents.send('update', updater.state());
 }
 ipcMain.on('ready', e => {
-  if (e.sender === island.webContents) { sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
+  if (e.sender === island.webContents) { island.webContents.send('days', store.days); sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
   sendApps();
 });
 ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });
