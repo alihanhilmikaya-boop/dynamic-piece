@@ -1,8 +1,8 @@
 {
-  "version": "0.7.3",
-  "file": "app-0.7.3.json.gz",
-  "size": 124018,
-  "sha256": "1650dcb2ed39cefcea47f142133b42bd1cb60c17c833c633dd314a3bb118add6",
+  "version": "0.7.4",
+  "file": "app-0.7.4.json.gz",
+  "size": 124019,
+  "sha256": "d53b19b997eea44337f3eb1742055056b9609cccc9dcbef699950c290c297882",
   "notes": "Kendi özel günlerini ekle",
   "minEngine": 45
 }
