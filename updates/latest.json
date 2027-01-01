@@ -1,8 +1,8 @@
 {
-  "version": "0.10.0",
-  "file": "app-0.10.0.json.gz",
-  "size": 153258,
-  "sha256": "273465b894292fc0d2083dcff2904024dd086b8598f8013aefb5e56596cd1d0d",
-  "notes": "Oyun modu",
+  "version": "0.10.1",
+  "file": "app-0.10.1.json.gz",
+  "size": 154021,
+  "sha256": "0f96c0562e6ae9188d5566d4abe9f00d6dbacebb9319fb866e34f165ee1169dc",
+  "notes": "Oyunda kendiliğinden belirmez",
   "minEngine": 45
 }

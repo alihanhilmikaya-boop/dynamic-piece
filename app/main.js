@@ -24,7 +24,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '', hints: 0 };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '' };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -41,7 +41,7 @@ function load() {
     if (Array.isArray(d.clips)) store.clips = d.clips;
     if (d.days && typeof d.days === 'object') for (const [k, v] of Object.entries(d.days)) if (/^\d{1,2}-\d{1,2}$/.test(k) && typeof v === 'string') store.days[k] = v.slice(0, 60);
     if (Array.isArray(d.dock)) store.dock = d.dock.filter(x => x && typeof x.path === 'string' && typeof x.name === 'string');
-    if (typeof d.power === 'string') store.power = d.power; if (Number.isFinite(d.hints)) store.hints = d.hints;
+    if (typeof d.power === 'string') store.power = d.power;
     if (d.timer && Number.isFinite(d.timer.dur)) store.timer = d.timer;
     if (d.shot && typeof d.shot.path === 'string') store.shot = d.shot;
     if (Array.isArray(d.board)) store.board = d.board.filter(c => c && typeof c.path === 'string');
@@ -123,7 +123,7 @@ function trackCursor() {
 // Gizliyken üst kenar yalnızca izlenir, tıklamalar alttaki uygulamaya geçmeye devam eder
 let ignoring = true, grabUntil = 0;
 function applyMouse() {
-  const ig = !inside || !!hit.pass;
+  const ig = !inside || !!hit.pass || (panelShown && !cursorSeen);
   if (ig !== ignoring) { ignoring = ig; island.setIgnoreMouseEvents(ig); }
 }
 
@@ -140,7 +140,14 @@ function setKeys(on) {
   if (!ok) log('ctrl+v alinamadi');
 }
 
+let leaveT = null;
 function setForeground(state) {
+  // Oyundan çıkış ancak kalıcıysa sayılır: bir bildirim ya da katman yüzünden çentik oyunun ortasında belirmesin
+  if (state !== 'full' && foreground === 'full') { nextState = state; if (!leaveT) leaveT = setTimeout(() => { leaveT = null; applyForeground(nextState); }, 1500); return; }
+  clearTimeout(leaveT); leaveT = null; applyForeground(state);
+}
+let nextState = '';
+function applyForeground(state) {
   if (state === foreground) return;
   foreground = state;
   if (state === 'full' && !overlayOpen) { if (!(game && panelOn)) island.hide(); inside = false; applyMouse(); setKeys(false); island.webContents.send('hover', false); }
@@ -149,13 +156,12 @@ function setForeground(state) {
 }
 
 // ---------- Oyun modu ----------
-let game = null, panelOn = false, panelShown = false, fpsNeed = false, fpsAsked = false;
+let cursorSeen = true, game = null, panelOn = false, panelShown = false, fpsNeed = false, fpsAsked = false;
 function gameChanged(g) {
   const was = game; game = g || null;
   if (game && !was) {
     panelOn = false; stopDock(); // Dock'un işlemi oyun boyunca tamamen kapanır
-    if (store.hints < 3) { store.hints++; save(); setTimeout(() => { if (!game || panelShown || foreground !== 'full') return; island.showInactive(); island.webContents.send('game-hint'); setTimeout(() => { if (foreground === 'full' && !panelShown) island.hide(); }, 4200); }, 2500); }
-  } else if (!game && was) { panelOn = false; startDock(); }
+  } else if (!game && was) { panelOn = false; cursorSeen = true; applyMouse(); startDock(); }
   syncPanel();
 }
 function syncPanel() {
@@ -278,6 +284,7 @@ function onHelper(m) {
   else if (m.type === 'fps' || m.type === 'ping') island.webContents.send(m.type, m.data);
   else if (m.type === 'fps-state') { fpsNeed = m.data === 5; island.webContents.send('fps-state', m.data); sendSettings(); }
   else if (m.type === 'fps-grant') { fpsAsked = !!m.data; island.webContents.send('note', m.data ? 'FPS izni verildi, oturumu kapatıp aç' : 'FPS izni verilmedi'); sendSettings(); }
+  else if (m.type === 'cursor') { cursorSeen = !!m.data; applyMouse(); }
   else if (m.type === 'power') { store.power = m.data || ''; save(); }
   else if (m.type === 'windows') { windows = [].concat(m.data || []); sendDock(); syncTaskbar(); }
   else if (m.type === 'notif') { const d = m.data; if (d && store.settings.messages && island.isVisible()) island.webContents.send('msg', store.settings.hideMessage && !d.call ? { ...d, body: 'Yeni mesaj' } : d); }

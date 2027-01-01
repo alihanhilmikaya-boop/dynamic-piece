@@ -48,6 +48,8 @@ public static class DPNative
         if (c == "Progman" || c == "WorkerW") return "desktop";
         if (IsIconic(h) || c == "Shell_TrayWnd" || c == "XamlExplorerHostIslandWindow"
             || c == "Windows.UI.Core.CoreWindow" || c == "MultitaskingViewFrame" || c == "ForegroundStaging") return AnyApp(ownerPid);
+        if (h != gameWin) { gameWin = h; gameIs = IsGame(ExePath(pid)); }
+        if (gameIs) return "full"; // pencereli ya da kenarliksiz da olsa oyun oyundur
         IntPtr mon = MonitorFromWindow(h, 2);
         if (mon != MonitorFromWindow(IntPtr.Zero, 1)) return AnyApp(ownerPid); // baska ekran
         RECT r; GetWindowRect(h, out r);
@@ -55,8 +57,18 @@ public static class DPNative
         GetMonitorInfo(mon, ref mi);
         bool covers = r.l <= mi.mon.l && r.t <= mi.mon.t && r.r >= mi.mon.r && r.b >= mi.mon.b;
         bool caption = (GetWindowLong(h, -16) & 0x00C00000) == 0x00C00000;
-        if (covers && !caption) return "full";
+        if (covers && (!caption || !IsZoomed(h))) return "full";
         return "app";
+    }
+
+    static IntPtr gameWin; static bool gameIs;
+    public static bool IsGame(string path)
+    {
+        string p = (path ?? "").ToLowerInvariant(), n = Path.GetFileNameWithoutExtension(p.Replace('\\', '/'));
+        if (n == "" || n.Contains("launcher") || n.Contains("crash") || n.StartsWith("unins") || n.StartsWith("riotclient") || n == "epicwebhelper" || n == "wallpaper32" || n == "wallpaper64" || n == "ui32" || n == "soundpad" || n == "obs64") return false;
+        if (n == "robloxplayerbeta" || n == "javaw" || n == "cs2" || n == "minecraft.windows" || n.EndsWith("-win64-shipping") || n.EndsWith("-wingdk-shipping")) return true;
+        foreach (string d in new string[] { "\\steamapps\\common\\", "\\riot games\\", "\\epic games\\", "\\xboxgames\\", "\\gog galaxy\\games\\", "\\gog games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\", "\\rockstar games\\" }) if (p.Contains(d)) return true;
+        return false;
     }
 
     // On planda gorev cubugu ya da hicbir sey yokken: ana ekranda acik pencere kaldi mi?
@@ -320,14 +332,17 @@ public static class DPNative
         if (on == watch) return; watch = on; if (!on) return;
         var t = new System.Threading.Thread(delegate()
         {
-            bool down = false, sent = false; var c = new System.Diagnostics.Stopwatch();
+            bool down = false, sent = false; int seen = -1; var c = new System.Diagnostics.Stopwatch();
             while (watch)
             {
                 bool now = (GetAsyncKeyState(0xA3) & 0x8000) != 0;
                 if (now && !down) { sent = false; c.Restart(); }
                 else if (now && !sent && c.ElapsedMilliseconds > 550) { sent = true; Out.WriteLine("{\"type\":\"rctrl\",\"data\":\"hold\"}"); }
                 else if (!now && down && !sent) Out.WriteLine("{\"type\":\"rctrl\",\"data\":\"tap\"}");
-                down = now; System.Threading.Thread.Sleep(30);
+                down = now;
+                var ci = new CURSOR(); ci.size = Marshal.SizeOf(typeof(CURSOR)); int vis = GetCursorInfo(ref ci) && (ci.flags & 1) != 0 ? 1 : 0; // oyun imleci gizlediyse panel tiklanamaz olur
+                if (vis != seen) { seen = vis; Out.WriteLine("{\"type\":\"cursor\",\"data\":" + (vis == 1 ? "true" : "false") + "}"); }
+                System.Threading.Thread.Sleep(30);
             }
         });
         t.IsBackground = true; t.Start();
@@ -584,6 +599,8 @@ public static class DPNative
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct CURSOR { public int size, flags; public IntPtr h; public POINT p; }
+    [DllImport("user32.dll")] static extern bool GetCursorInfo(ref CURSOR c);
     [StructLayout(LayoutKind.Sequential)] struct THROTTLE { public uint v, control, state; }
     [StructLayout(LayoutKind.Sequential)] struct POWER { public byte ac, flag, percent, saver; public int left, full; }
     delegate void RecordProc(IntPtr r);
@@ -603,6 +620,7 @@ public static class DPNative
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int k);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);

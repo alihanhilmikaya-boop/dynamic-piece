@@ -338,7 +338,6 @@ dp.on('game', on => { st.panel = on; if (on) { clearTimeout(pulseT); st.pulse = 
 let gpAsk = 0; const gNum = (s, v) => { const b = $(s + ' b'), w = b.textContent.length; b.textContent = v; if (w !== b.textContent.length) layout(); };
 dp.on('fps', n => gNum('#gFps', n > 0 ? n : '–')); dp.on('ping', n => gNum('#gPing', n >= 0 ? n : '–'));
 dp.on('fps-state', r => { st.noFps = r !== 0; if (st.panel) layout(); });
-dp.on('game-hint', () => pulse('game', 'Oyun modu açık', 'Panel için sağ Ctrl, müzik için basılı tut', 3600));
 $('#gPlay').onclick = () => $('#play').click();
 $('#fpsGrant').onclick = e => { e.preventDefault(); dp.send('fps-grant'); };
 
