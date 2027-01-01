@@ -9,3 +9,7 @@ Windows masaüstü için ekranın üst kenarına birleşik, çok işlevli bir ç
 3. `main` dalına gönder. Uygulama kendiliğinden bakmaz: ayarlardaki **Güncellemeleri denetle** düğmesi `updates/latest.json` dosyasını okur, yeni sürüm varsa **Güncelle** düğmesi çıkar.
 
 `app/boot.js` güncellemeyle değişmez, yalnızca tam kurulumla yenilenir. Electron sürümü değişirse `release.mjs` içindeki `minEngine` artırılmalı ve yeni kurulum dosyası verilmelidir (`build.sh`).
+
+## Her yıl
+
+`app/ui/days.js` içindeki `RELIGIOUS` ve `RAMADAN` tablolarına yeni yılın Diyanet takvimi eklenmeli (şu an 2027 var).

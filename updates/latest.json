@@ -1,8 +1,8 @@
 {
-  "version": "0.7.1",
-  "file": "app-0.7.1.json.gz",
-  "size": 119777,
-  "sha256": "bc4381ed4754248c64b49c20198f7769ca55715f3ec5463f1824f609979b5ff2",
-  "notes": "Saat ve takvimli ana ekran",
+  "version": "0.7.2",
+  "file": "app-0.7.2.json.gz",
+  "size": 122309,
+  "sha256": "51db4e26932822aec6a8dc0fcf9aa6363984599474241687f3f6d54e25ded6ce",
+  "notes": "Özel günler ve bayramlar",
   "minEngine": 45
 }

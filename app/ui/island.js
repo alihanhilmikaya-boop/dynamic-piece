@@ -138,17 +138,27 @@ $('#seek').onpointerup = () => { if (seeking === null) return; base = seeking; b
 $('#seek').onpointercancel = () => { seeking = null; };
 
 // ---------- Saat ve takvim ----------
-let calShift = 0, calKey = '', calT;
+let calHover = false, calShift = 0, calKey = '', calT;
 function paintClock() {
   const d = new Date(), z = n => String(n).padStart(2, '0'); roll($('#cTime'), z(d.getHours()) + ':' + z(d.getMinutes()));
   $('#cDate b').textContent = d.toLocaleDateString('tr', { weekday: 'long' }); $('#cDate span').textContent = d.toLocaleDateString('tr', { day: 'numeric', month: 'long' });
+  if (!calHover) setDay(dayLine(d));
   const key = d.toDateString() + calShift; if (key !== calKey) { calKey = key; paintCal(d); }
 }
+function setDay(s) { // özel günün adı; uzun adlar iki satıra iner, saat biraz küçülür
+  const e = $('#cDay'), key = s ? s.text + s.today : ''; if (e.dataset.k === key) return; e.dataset.k = key; e.textContent = s ? s.text : ''; e.className = s ? s.today ? 'on today' : 'on' : ''; $('.now').classList.remove('two');
+  if (s && e.scrollHeight > 26) $('.now').classList.add('two'); if (s && !REDUCED && st.open) e.animate({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' });
+}
+$('#cal').addEventListener('mouseover', e => { const t = e.target.dataset && e.target.dataset.day; calHover = !!t; if (t) setDay({ today: true, text: t }); else setDay(dayLine(new Date())); });
+$('#cal').addEventListener('mouseleave', () => { calHover = false; setDay(dayLine(new Date())); });
 function paintCal(d) {
   const first = new Date(d.getFullYear(), d.getMonth() + calShift, 1), days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), lead = (first.getDay() + 6) % 7, g = $('.cg');
   $('.cm').textContent = first.toLocaleDateString('tr', first.getFullYear() === d.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }); g.textContent = '';
   for (const w of ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz']) g.append(el('i', '', w)); for (let i = 0; i < lead; i++) g.append(el('u'));
-  for (let n = 1; n <= days; n++) g.append(el('u', [(lead + n - 1) % 7 > 4 && 'we', !calShift && n === d.getDate() && 'td'].filter(Boolean).join(' '), String(n)));
+  for (let n = 1; n <= days; n++) {
+    const s = specials(new Date(first.getFullYear(), first.getMonth(), n)), u = el('u', [(lead + n - 1) % 7 > 4 && 'we', !calShift && n === d.getDate() && 'td', s.some(x => x.off) ? 'off' : s.length && 'sp'].filter(Boolean).join(' '), String(n));
+    if (s.length) u.dataset.day = n + ' ' + first.toLocaleDateString('tr', { month: 'long' }) + ': ' + s.map(x => x.name).join(' · '); g.append(u);
+  }
 }
 // Takvimin üstünde tekerlek ayı değiştirir, bir süre sonra bugüne döner
 $('#cal').onwheel = e => {
