@@ -23,6 +23,7 @@ function tick(t) {
   if (!busy) sendHit();
 }
 function sendHit() {
+  if (st.panel) { const w = gameW(); return dp.send('hit', { x: CX - w / 2, y: 0, w, h: 32 }); }
   if (st.pulse && !st.open) { const [w, h] = card(); return dp.send('hit', { x: CX - w / 2, y: 0, w, h }); }
   if (tiny()) return dp.send('hit', { x: CX - 66, y: 0, w: 132, h: 28, pass: true });
   if (hidden()) return dp.send('hit', { x: CX - 120, y: 0, w: 240, h: 1, pass: true }); // yalnızca ekranın en üst kenarı
@@ -30,8 +31,8 @@ function sendHit() {
   dp.send('hit', { x: CX - w / 2, y: 0, w, h: Math.max(h, 5) });
 }
 const timing = () => !!(st.timer && (st.timer.paused || st.timer.end > Date.now()));
-const tiny = () => away() && timing() && st.settings.timerInApps !== false;
-const hidden = () => away() && !tiny();
+const tiny = () => !st.panel && away() && timing() && st.settings.timerInApps !== false;
+const hidden = () => !st.panel && away() && !tiny();
 const away = () => !st.open && !st.pulse && !st.overlay && !!st.settings.autoHide && st.fg === 'app';
 function liveKind() {
   const m = st.media, music = m && m.title && (m.playing || Date.now() < st.quietAt);
@@ -45,19 +46,21 @@ function layout() {
     st.media && st.media.title ? '' : 'idle', st.media && !(st.media.dur > 0) && 'no-time', st.media && st.media.canSeek && 'can-seek'].filter(Boolean).join(' ');
   const lw = kind.includes('media') ? 262 : kind === 'timer' ? 226 : kind === 'files' ? 236 : 190;
   root.style.setProperty('--live-w', lw + 'px');
-  const t = st.open ? [640, openH(), 14, 34, 45] : pul ? [...card(), 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
+  if (st.panel) document.body.classList.add('gm'); if (st.noFps) document.body.classList.add('no-fps');
+  const t = st.panel ? [gameW(), 32, 7, 12, 0] : st.open ? [640, openH(), 14, 34, 45] : pul ? [...card(), 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
   ['w', 'h', 'ear', 'r', 'shade'].forEach((k, i) => { g[k].to = t[i]; g[k].k = st.open ? 300 : 360; g[k].c = st.open ? 25 : 33; });
   g.shade.c = 36; g.ear.c = 36;
-  dp.send('keys', st.hover && !hid && !tin && !talk()); sendHit(); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+  dp.send('keys', !st.panel && st.hover && !hid && !tin && !talk()); sendHit(); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
 }
 
+const gameW = () => Math.max(120, $('#game').offsetWidth + 4);
 const talk = () => !!st.pulse && ['msg', 'call'].includes(st.pulse.kind), card = () => talk() ? [420, 96] : [350, 88];
-const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 252 : 216;
+const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 288 : 216;
 const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) * 42));
 
 // ---------- Aç / kapa ----------
 let openT, closeT;
-function open(view) { clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; calShift = 0; paintClock(); if (st.view === 'clips') refreshPaste(); } layout(); }
+function open(view) { if (st.panel) return; clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; calShift = 0; paintClock(); if (st.view === 'clips') refreshPaste(); } layout(); }
 function close() { if (st.editDay) st.editDay(true); clearTimeout(openT); clearTimeout(closeT); st.open = false; st.dragging = false; if (document.activeElement) document.activeElement.blur(); layout(); if (['settings', 'volume', 'shot'].includes(st.view)) setTimeout(() => { if (!st.open) show('home'); }, 250);
   if (st.shotUsed) { st.shotUsed = false; dp.invoke('shot-act', 'shelf'); } // işi biten görüntü rafa geçer
 }
@@ -65,7 +68,7 @@ function close() { if (st.editDay) st.editDay(true); clearTimeout(openT); clearT
 function leave() { clearTimeout(closeT); closeT = setTimeout(() => { if (!st.hover && !st.fileDrag && !st.editDay) close(); }, Math.max(st.dragging ? 600 : 320, st.hold - Date.now())); }
 dp.on('hover', on => {
   if (on) st.passed = false;
-  st.hover = on; clearTimeout(openT); clearTimeout(closeT);
+  st.hover = on; clearTimeout(openT); clearTimeout(closeT); if (st.panel) return;
   if (talk() && !st.open) { if (on) clearTimeout(pulseT); else if (st.pulse.kind === 'msg') pulseT = setTimeout(msgOut, 2200); return; } // kartın üstündeyken bekler
   if (on) { if (!st.open) openT = setTimeout(() => open(), away() ? 190 : 130); } else if (!st.fileDrag) leave();
   layout();
@@ -75,7 +78,7 @@ dp.on('foreground', f => { st.fg = f; layout(); });
 dp.on('overlay', on => { st.overlay = on; if (on) { st.hover = false; close(); } });
 // Bir şeyi tutarken fare çentiğin dışına taşsa da tutma sürer
 for (const [t, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) addEventListener(t, () => dp.send('grab', on), true);
-addEventListener('mousedown', () => { if (!st.open && !talk()) open(); });
+addEventListener('mousedown', () => { if (!st.open && !talk() && !st.panel) open(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 
 const order = ['home', 'files', 'clips', 'timer', 'shot', 'volume', 'settings'];
@@ -114,9 +117,9 @@ setInterval(() => { if (st.open) paintTime(); }, 250);
 dp.on('cover', c => { if (st.media && c.key === st.media.key) setCover(c.img && 'data:image/' + (c.img.startsWith('iVBOR') ? 'png' : 'jpeg') + ';base64,' + c.img); });
 function setCover(src) {
   const big = $('#cover img'), small = $('#liveCover');
-  if (!src) { st.lit = false; layout(); big.classList.remove('on'); small.style.visibility = 'hidden'; root.style.setProperty('--tint', '255,255,255'); return; }
+  if (!src) { $('.g-m img').removeAttribute('src'); st.lit = false; layout(); big.classList.remove('on'); small.style.visibility = 'hidden'; root.style.setProperty('--tint', '255,255,255'); return; }
   const img = new Image();
-  img.onload = () => { big.src = small.src = src; big.classList.add('on'); small.style.visibility = 'visible'; root.style.setProperty('--tint', tintOf(img)); light(img); };
+  img.onload = () => { big.src = small.src = $('.g-m img').src = src; big.classList.add('on'); small.style.visibility = 'visible'; root.style.setProperty('--tint', tintOf(img)); light(img); };
   img.src = src;
 }
 function light(img) { // kapağı birkaç renge indirip arkaya yay; iki katman yumuşakça yer değiştirir
@@ -330,6 +333,15 @@ function pulse(kind, title, sub, ms) {
 }
 function endPulse() { clearTimeout(pulseT); if (talk()) msgNow = null; else if (msgQ.length) setTimeout(() => { if (!st.pulse && !st.open && msgQ.length) msgShow(msgQ.shift()); }, 600); if (st.pulse && st.pulse.kind === 'timer') hush(); st.pulse = null; }
 
+// ---------- Oyun paneli ----------
+dp.on('game', on => { st.panel = on; if (on) { clearTimeout(pulseT); st.pulse = null; msgNow = null; if (st.open) close(); $('#gFps b').textContent = $('#gPing b').textContent = '–'; gpAsk = 0; } layout(); });
+let gpAsk = 0; const gNum = (s, v) => { const b = $(s + ' b'), w = b.textContent.length; b.textContent = v; if (w !== b.textContent.length) layout(); };
+dp.on('fps', n => gNum('#gFps', n > 0 ? n : '–')); dp.on('ping', n => gNum('#gPing', n >= 0 ? n : '–'));
+dp.on('fps-state', r => { st.noFps = r !== 0; if (st.panel) layout(); });
+dp.on('game-hint', () => pulse('game', 'Oyun modu açık', 'Panel için sağ Ctrl, müzik için basılı tut', 3600));
+$('#gPlay').onclick = () => $('#play').click();
+$('#fpsGrant').onclick = e => { e.preventDefault(); dp.send('fps-grant'); };
+
 // ---------- Mesajlar ve aramalar ----------
 const msgQ = []; let msgNow = null, tapT;
 function msgShow(m) {
@@ -494,7 +506,7 @@ dp.on('mixer', l => {
 });
 
 // ---------- Ayarlar ----------
-dp.on('settings', s => { st.settings = s; document.querySelectorAll('[data-key]').forEach(i => { i.checked = !!s[i.dataset.key]; }); paintUpdate(); layout(); });
+dp.on('settings', s => { st.settings = s; document.querySelectorAll('[data-key]').forEach(i => { i.checked = !!s[i.dataset.key]; }); paintUpdate(); st.noFps = !s.fps || s.fpsNeed; const fg = $('#fpsGrant'); fg.hidden = !s.fpsNeed; fg.disabled = !!s.fpsAsked; fg.textContent = s.fpsAsked ? 'Oturumu aç kapat' : 'İzin ver'; layout(); });
 document.querySelectorAll('[data-key]').forEach(i => { i.onchange = () => dp.send('setting', i.dataset.key, i.checked); });
 let upd = { status: 'idle' };
 dp.on('update', u => { upd = u; paintUpdate(); });

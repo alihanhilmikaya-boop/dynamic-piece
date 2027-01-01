@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $out = New-Object System.IO.StreamWriter([Console]::OpenStandardOutput(), $utf8)
 $out.AutoFlush = $true
+$out = [System.IO.TextWriter]::Synchronized($out)   # olcum is parcacigi da yazar
 $in = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8)
 function Send($type, $data, $id) {
     $o = @{ type = $type; data = $data }
@@ -269,6 +270,130 @@ public static class DPNative
     public static void Close(long handle) { PostMessage(new IntPtr(handle), 0x0010, IntPtr.Zero, IntPtr.Zero); } // kibar kapatma: kaydetme sorusu cikar
     public static void Taskbar(bool show) { IntPtr t = FindWindow("Shell_TrayWnd", null); if (t != IntPtr.Zero && IsWindowVisible(t) != show) ShowWindow(t, show ? 5 : 0); }
 
+    // ================= Oyun modu =================
+    // Oyunun kendi islemine hic dokunulmaz; yalnizca arka plandaki bilinen programlar yavaslatilir.
+    public static TextWriter Out;
+    static readonly string[] notGames = { "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "vlc", "mpc-hc64", "mpc-be64", "potplayermini64", "powerpnt", "explorer", "applicationframehost", "video.ui", "microsoft.media.player", "obs64", "spotify", "netflix", "mstsc", "acrobat", "photos", "electron", "lockapp", "logonui" };
+    static readonly string[] quiet = { "chrome", "msedge", "msedgewebview2", "firefox", "opera", "opera_gx", "brave", "vivaldi", "whatsapp", "whatsapp.root", "telegram", "ms-teams", "teams", "slack", "onedrive", "googledrivefs", "dropbox", "notion", "code", "claude", "epicgameslauncher", "epicwebhelper", "steamwebhelper", "galaxyclient", "galaxyclient helper", "curseforge", "modrinth app", "adobe desktop service", "creative cloud", "ccxprocess" };
+    public static string GameExe()
+    {
+        uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); string p = ExePath(pid); if (p == "") return "?";
+        string n = Path.GetFileNameWithoutExtension(p).ToLowerInvariant(); return Array.IndexOf(notGames, n) >= 0 ? null : n;
+    }
+    static readonly System.Collections.Generic.Dictionary<int, uint> slowed = new System.Collections.Generic.Dictionary<int, uint>();
+    static void Eco(IntPtr p, bool on) { var t = new THROTTLE { v = 1, control = on ? 1u : 0u, state = on ? 1u : 0u }; SetProcessInformation(p, 4, ref t, 12); }
+    public static int Calm(bool on, string game)
+    {
+        var audible = new System.Collections.Generic.HashSet<string>();
+        if (on) try { foreach (object[] s in Sessions()) if ((int)s[2] == 1) audible.Add(Path.GetFileNameWithoutExtension((string)s[0]).ToLowerInvariant()); } catch (Exception) { }
+        foreach (int id in new System.Collections.Generic.List<int>(slowed.Keys))
+        {
+            string n = Path.GetFileNameWithoutExtension(ExePath((uint)id)).ToLowerInvariant();
+            if (on && n != "" && !audible.Contains(n)) continue;
+            if (Array.IndexOf(quiet, n) >= 0) { IntPtr h = OpenProcess(0x1200, false, (uint)id); if (h != IntPtr.Zero) { SetPriorityClass(h, slowed[id]); Eco(h, false); CloseHandle(h); } }
+            slowed.Remove(id);
+        }
+        if (!on) return 0;
+        foreach (var p in System.Diagnostics.Process.GetProcesses())
+        {
+            string n; int id; try { n = p.ProcessName.ToLowerInvariant(); id = p.Id; } catch (Exception) { continue; } finally { p.Dispose(); }
+            if (n == game || slowed.ContainsKey(id) || audible.Contains(n) || Array.IndexOf(quiet, n) < 0) continue; // ses calan program yavaslatilmaz
+            IntPtr h = OpenProcess(0x1200, false, (uint)id); if (h == IntPtr.Zero) continue;
+            uint was = GetPriorityClass(h); if (was == 0x20 && SetPriorityClass(h, 0x4000)) { Eco(h, true); slowed[id] = was; } CloseHandle(h);
+        }
+        return slowed.Count;
+    }
+    // Guc plani: yalnizca prize takiliyken yuksek performans; onceki plan geri verilir
+    public static string PowerHigh()
+    {
+        POWER s; if (!GetSystemPowerStatus(out s) || s.ac != 1) return "";
+        IntPtr g; if (PowerGetActiveScheme(IntPtr.Zero, out g) != 0) return ""; var was = (Guid)Marshal.PtrToStructure(g, typeof(Guid)); LocalFree(g);
+        var high = new Guid("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"); var best = new Guid("e9a42b02-d5df-448d-aa00-03f14749eb61");
+        if (was == high || was == best) return ""; return PowerSetActiveScheme(IntPtr.Zero, ref high) == 0 ? was.ToString() : "";
+    }
+    public static void PowerBack(string guid) { Guid g; if (Guid.TryParse(guid, out g)) PowerSetActiveScheme(IntPtr.Zero, ref g); }
+
+    // Sag Ctrl: kisa basis paneli, basili tutma muzigi acar kapatir. Tus oyuna da aynen gider.
+    static volatile bool watch;
+    public static void WatchKey(bool on)
+    {
+        if (on == watch) return; watch = on; if (!on) return;
+        var t = new System.Threading.Thread(delegate()
+        {
+            bool down = false, sent = false; var c = new System.Diagnostics.Stopwatch();
+            while (watch)
+            {
+                bool now = (GetAsyncKeyState(0xA3) & 0x8000) != 0;
+                if (now && !down) { sent = false; c.Restart(); }
+                else if (now && !sent && c.ElapsedMilliseconds > 550) { sent = true; Out.WriteLine("{\"type\":\"rctrl\",\"data\":\"hold\"}"); }
+                else if (!now && down && !sent) Out.WriteLine("{\"type\":\"rctrl\",\"data\":\"tap\"}");
+                down = now; System.Threading.Thread.Sleep(30);
+            }
+        });
+        t.IsBackground = true; t.Start();
+    }
+
+    // FPS: Windows'un olay izlemesi (ETW). Oyuna hicbir sey yerlestirilmez; her kare icin Windows'un yazdigi olay sayilir.
+    static long session, trace; static IntPtr props; static int kDxgi, kGpu; static uint target; static RecordProc onEvent; static volatile bool counting;
+    static readonly Guid Dxgi = new Guid("CA11C036-0102-4A2D-A6AD-F03CFED5D3C9"), DxgKrnl = new Guid("802EC45A-1E99-4B83-9920-87C98277BA9D");
+    static IntPtr Props() { IntPtr p = Marshal.AllocHGlobal(1024); for (int i = 0; i < 1024; i += 8) Marshal.WriteInt64(p, i, 0); Marshal.WriteInt32(p, 0, 1024); Marshal.WriteInt32(p, 40, 1); Marshal.WriteInt32(p, 44, 0x00020000); Marshal.WriteInt32(p, 48, 16); Marshal.WriteInt32(p, 52, 4); Marshal.WriteInt32(p, 56, 16); Marshal.WriteInt32(p, 64, 0x100); Marshal.WriteInt32(p, 68, 1); Marshal.WriteInt32(p, 116, 120); return p; }
+    static void OnEvent(IntPtr r)
+    {
+        if ((uint)Marshal.ReadInt32(r, 12) != target) return; int id = (ushort)Marshal.ReadInt16(r, 40), first = Marshal.ReadInt32(r, 24);
+        if (first == unchecked((int)0xCA11C036)) { if (id == 42 || id == 55) System.Threading.Interlocked.Increment(ref kDxgi); }
+        else if (first == unchecked((int)0x802EC45A) && id == 184) System.Threading.Interlocked.Increment(ref kGpu);
+    }
+    static int Enable(Guid g, ulong keys, ushort[] ids)
+    {
+        IntPtr f = Marshal.AllocHGlobal(4 + ids.Length * 2), d = Marshal.AllocHGlobal(16), e = Marshal.AllocHGlobal(48); // yalnizca kare olaylari gelsin
+        Marshal.WriteByte(f, 0, 1); Marshal.WriteByte(f, 1, 0); Marshal.WriteInt16(f, 2, (short)ids.Length); for (int i = 0; i < ids.Length; i++) Marshal.WriteInt16(f, 4 + i * 2, (short)ids[i]);
+        Marshal.WriteInt64(d, 0, f.ToInt64()); Marshal.WriteInt32(d, 8, 4 + ids.Length * 2); Marshal.WriteInt32(d, 12, unchecked((int)0x80000200));
+        for (int i = 0; i < 48; i += 8) Marshal.WriteInt64(e, i, 0); Marshal.WriteInt32(e, 0, 2); Marshal.WriteInt64(e, 32, d.ToInt64()); Marshal.WriteInt32(e, 40, 1);
+        int r = EnableTraceEx2(session, ref g, 1, 4, keys, 0, 0, e); Marshal.FreeHGlobal(e); Marshal.FreeHGlobal(d); Marshal.FreeHGlobal(f); return r;
+    }
+    public static int Fps(bool on)
+    {
+        if (!on)
+        {
+            counting = false; if (session == 0) return 0; IntPtr q = Props(); ControlTrace(session, null, q, 1); Marshal.FreeHGlobal(q); if (trace != 0) CloseTrace(trace); session = trace = 0; return 0;
+        }
+        if (session != 0) return 0; const string name = "DynamicPieceFps";
+        IntPtr old = Props(); ControlTrace(0, name, old, 1); Marshal.FreeHGlobal(old); // yarim kalmis oturum
+        props = Props(); int r = StartTrace(out session, name, props); Marshal.FreeHGlobal(props); if (r != 0) { session = 0; return r; }
+        int a = Enable(Dxgi, 0, new ushort[] { 42, 55 }), b = Enable(DxgKrnl, 0x8000000, new ushort[] { 184 }); if (a != 0 && b != 0) { Fps(false); return a; }
+        onEvent = OnEvent; IntPtr log = Marshal.AllocHGlobal(448), nm = Marshal.StringToHGlobalUni(name); for (int i = 0; i < 448; i += 8) Marshal.WriteInt64(log, i, 0);
+        Marshal.WriteIntPtr(log, 8, nm); Marshal.WriteInt32(log, 28, 0x10000100); Marshal.WriteIntPtr(log, 424, Marshal.GetFunctionPointerForDelegate(onEvent));
+        trace = OpenTrace(log); if (trace == -1) { r = Marshal.GetLastWin32Error(); trace = 0; Fps(false); return r == 0 ? 1 : r; }
+        counting = true; long handle = trace;
+        var run = new System.Threading.Thread(delegate() { ProcessTrace(new long[] { handle }, 1, IntPtr.Zero, IntPtr.Zero); }); run.IsBackground = true; run.Start();
+        var say = new System.Threading.Thread(delegate()
+        {
+            var c = System.Diagnostics.Stopwatch.StartNew(); double avg = 0;
+            while (counting)
+            {
+                System.Threading.Thread.Sleep(1000); uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); bool same = pid == target; target = pid;
+                double s = c.Elapsed.TotalSeconds; c.Restart(); int x = System.Threading.Interlocked.Exchange(ref kDxgi, 0), y = System.Threading.Interlocked.Exchange(ref kGpu, 0); double f = (x > 0 ? x : y) / s; if (!same) { avg = 0; continue; }
+                avg = avg == 0 || Math.Abs(f - avg) > avg * .25 ? f : avg * .5 + f * .5; Out.WriteLine("{\"type\":\"fps\",\"data\":" + (int)Math.Round(avg) + "}");
+            }
+        });
+        say.IsBackground = true; say.Start(); return 0;
+    }
+    // Internet gecikmesi (oyun sunucusunun degil)
+    static volatile bool pinging;
+    public static void PingLoop(bool on)
+    {
+        if (on == pinging) return; pinging = on; if (!on) return;
+        var t = new System.Threading.Thread(delegate()
+        {
+            using (var p = new System.Net.NetworkInformation.Ping()) while (pinging)
+            {
+                long ms = -1; try { var r = p.Send("1.1.1.1", 1500); if (r.Status == System.Net.NetworkInformation.IPStatus.Success) ms = r.RoundtripTime; } catch (Exception) { }
+                if (pinging) Out.WriteLine("{\"type\":\"ping\",\"data\":" + ms + "}"); System.Threading.Thread.Sleep(2000);
+            }
+        });
+        t.IsBackground = true; t.Start();
+    }
+
     public static long BinCount()
     {
         var q = new RBINFO(); q.size = Marshal.SizeOf(typeof(RBINFO));
@@ -459,6 +584,22 @@ public static class DPNative
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] struct THROTTLE { public uint v, control, state; }
+    [StructLayout(LayoutKind.Sequential)] struct POWER { public byte ac, flag, percent, saver; public int left, full; }
+    delegate void RecordProc(IntPtr r);
+    [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr p, int c, ref THROTTLE t, int n);
+    [DllImport("kernel32.dll")] static extern bool SetPriorityClass(IntPtr p, uint c);
+    [DllImport("kernel32.dll")] static extern uint GetPriorityClass(IntPtr p);
+    [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out POWER s);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+    [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr r, out IntPtr g);
+    [DllImport("powrprof.dll")] static extern uint PowerSetActiveScheme(IntPtr r, ref Guid g);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "StartTraceW")] static extern int StartTrace(out long h, string n, IntPtr p);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "ControlTraceW")] static extern int ControlTrace(long h, string n, IntPtr p, uint c);
+    [DllImport("advapi32.dll")] static extern int EnableTraceEx2(long h, ref Guid g, uint code, byte level, ulong any, ulong all, uint wait, IntPtr p);
+    [DllImport("advapi32.dll", EntryPoint = "OpenTraceW", SetLastError = true)] static extern long OpenTrace(IntPtr log);
+    [DllImport("advapi32.dll")] static extern int ProcessTrace(long[] h, uint n, IntPtr a, IntPtr b);
+    [DllImport("advapi32.dll")] static extern int CloseTrace(long h);
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -662,6 +803,14 @@ function Update-Notifs {
     }
 }
 
+[DPNative]::Out = $out
+$gameMode = $false; $game = $null; $gameGone = 0; $powerWas = ''; $nextCalm = 0; $panel = $false
+function End-Game {
+    if ($null -eq $script:game) { return }
+    $script:game = $null; [DPNative]::WatchKey($false); [DPNative]::Fps($false) | Out-Null; [DPNative]::PingLoop($false); [DPNative]::Calm($false, '') | Out-Null
+    if ($script:powerWas) { [DPNative]::PowerBack($script:powerWas); $script:powerWas = ''; Send 'power' '' }
+    Send 'game' $null
+}
 $dock = $false; $barHidden = $false; $nextDock = 0; $lastDock = $null; $dockErr = ''
 $iconsShown = $true; $lastFg = ''; $nextNotif = 0; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
 $inv = [Globalization.CultureInfo]::InvariantCulture
@@ -693,6 +842,21 @@ try {
                             if ($b) { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $ok = $true }
                         }
                         Send 'notif-did' @{ id = $a[1]; ok = $ok }
+                    }
+                    'gamemode' { $gameMode = $a[1] -eq '1'; if (-not $gameMode) { End-Game } }
+                    'powerback' { [DPNative]::PowerBack($a[1]) }
+                    'panel' {
+                        $panel = $a[1] -eq '1'; [DPNative]::PingLoop($panel); $nextMedia = 0
+                        if ($panel -and $a[2] -eq '1') { $r = [DPNative]::Fps($true); Send 'fps-state' $r; if ($r -ne 0) { Send 'log' ("fps: " + $r) } } else { [DPNative]::Fps($false) | Out-Null }
+                    }
+                    'fpsgrant' {
+                        # Tek seferlik: bu kullaniciyi Windows'un Performance Log Users grubuna ekler. Windows yonetici onayi sorar.
+                        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+                        $cmd = "Add-LocalGroupMember -SID 'S-1-5-32-559' -Member '$me' -ErrorAction Stop"
+                        $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("try { $cmd } catch { if (`$_.FullyQualifiedErrorId -notmatch 'MemberExists') { exit 1 } }"))
+                        $ok = $false
+                        try { $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList '-NoProfile', '-EncodedCommand', $enc; $ok = $p.ExitCode -eq 0 } catch { }
+                        Send 'fps-grant' $ok
                     }
                     'dock' { $dock = $a[1] -eq '1'; $lastDock = $null; $nextDock = 0 }
                     'taskbar' { $barHidden = $a[1] -eq '0'; [DPNative]::Taskbar(-not $barHidden) }
@@ -730,6 +894,21 @@ try {
         }
         $now = $clock.ElapsedMilliseconds
         $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
+        if ($gameMode) {
+            if ($null -eq $game) {
+                if ($lastFg -eq 'full') {
+                    $g = [DPNative]::GameExe()
+                    if ($g) {
+                        $game = $g; $gameGone = 0; $nextCalm = $now + 30000; $n = 0
+                        try { $powerWas = [DPNative]::PowerHigh(); if ($powerWas) { Send 'power' $powerWas }; $n = [DPNative]::Calm($true, $game) } catch { Send 'log' ("oyun modu: " + $_) }
+                        [DPNative]::WatchKey($true); Send 'game' @{ calmed = $n; power = [bool]$powerWas }; Send 'log' ("oyun modu: " + $game + ", sakinlesen " + $n + ", guc " + [bool]$powerWas)
+                    }
+                }
+            } elseif ($lastFg -eq 'full') {
+                $gameGone = 0
+                if ($now -ge $nextCalm) { $nextCalm = $now + 30000; try { [DPNative]::Calm($true, $game) | Out-Null } catch { } }
+            } elseif ($gameGone -eq 0) { $gameGone = $now } elseif ($now - $gameGone -gt 20000) { End-Game }  # kisa alt-tab modu bozmaz
+        }
         if ($dock -and $lastFg -ne 'full' -and $now -ge $nextDock) {
             $nextDock = $now + 700
             try {
@@ -775,9 +954,9 @@ try {
             if ($n -ne $lastBin) { $lastBin = $n; Send 'bin' $n }
         }
         if ($now -ge $nextMedia) {
-            $nextMedia = $now + $(if ($lastFg -eq 'full') { 4000 } elseif ($hadMedia) { 950 } else { 2000 })
+            $nextMedia = $now + $(if ($lastFg -eq 'full' -and -not $panel) { 4000 } elseif ($hadMedia) { 950 } else { 2000 })
             try { Update-Media } catch { if ("$_" -ne $lastError) { $lastError = "$_"; Send 'log' ("medya: " + $_) } }
         }
         if ($now -ge $nextDesk) { $nextDesk = $now + 3000; if (-not $iconsShown) { [DPNative]::DesktopIcons($false) } }
     }
-} finally { [DPNative]::DesktopIcons($true); if ($barHidden) { [DPNative]::Taskbar($true) } }
+} finally { try { End-Game } catch { }; [DPNative]::DesktopIcons($true); if ($barHidden) { [DPNative]::Taskbar($true) } }

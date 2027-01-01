@@ -10,6 +10,10 @@
   </section>
   <section id="tiny" aria-hidden="true"><svg class="mini" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle class="arc" cx="12" cy="12" r="9" pathLength="100"/></svg><span class="roll"></span></section>
   <section id="pulse" aria-hidden="true"><div class="p-pic"><img alt=""><svg viewBox="0 0 24 24"><path d="M12 7.500v5l3.200 2M12 3.800a8.700 8.700 0 1 0 0 17.400 8.700 8.700 0 0 0 0-17.400z"/></svg></div><div class="p-text"><b></b><span></span></div></section>
+  <section id="game" aria-hidden="true">
+    <div class="g-n" id="gFps"><b>–</b><span>FPS</span></div><div class="g-n" id="gPing"><b>–</b><span>ms</span></div>
+    <div class="g-m"><img alt=""><span class="bars"><i></i><i></i><i></i><i></i></span><button id="gPlay" aria-label="Müziği durdur veya başlat"><svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.500v15a1 1 0 0 0 1.500.9l12-7.500a1 1 0 0 0 0-1.800l-12-7.500A1 1 0 0 0 7 4.500z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><rect x="5.500" y="4" width="4.800" height="16" rx="1.400"/><rect x="13.700" y="4" width="4.800" height="16" rx="1.400"/></svg></button></div>
+  </section>
   <section id="msg" aria-live="polite">
     <div class="m-pic"><img alt=""><svg viewBox="0 0 24 24"><path d="M12 4.500c-4.700 0-8.500 3-8.500 6.900 0 2.200 1.200 4.100 3.100 5.400L6 20l3.700-1.900c.7.1 1.500.2 2.300.2 4.700 0 8.500-3 8.500-6.900S16.700 4.500 12 4.500z"/></svg></div>
     <div class="m-text"><div class="m-top"><b></b><span></span></div><p></p></div>
@@ -91,6 +95,8 @@
         <label><span>Windows görev çubuğunu gizle</span><input type="checkbox" data-key="hideTaskbar"></label>
         <label><span>Mesajları göster <button id="perm" hidden>İzin ver</button></span><input type="checkbox" data-key="messages"></label>
         <label><span>Mesaj içeriğini gizle</span><input type="checkbox" data-key="hideMessage"></label>
+        <label><span>Oyun modu</span><input type="checkbox" data-key="gameMode"></label>
+        <label><span>Oyunda FPS göster <button id="fpsGrant" hidden>İzin ver</button></span><input type="checkbox" data-key="fps"></label>
       </div>
       <div class="foot"><div id="upd"><span id="ver"></span><button id="updBtn"><i></i><b></b></button></div><button id="quit">Dynamic Piece’i kapat</button></div>
     </div>

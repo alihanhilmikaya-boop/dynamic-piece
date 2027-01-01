@@ -1,8 +1,8 @@
 {
-  "version": "0.9.0",
-  "file": "app-0.9.0.json.gz",
-  "size": 144261,
-  "sha256": "ac2f440773a00837220e402fa90e5651f268a97334feae1ff11d7cf36364ebd6",
-  "notes": "Yeni Dock",
+  "version": "0.10.0",
+  "file": "app-0.10.0.json.gz",
+  "size": 153258,
+  "sha256": "273465b894292fc0d2083dcff2904024dd086b8598f8013aefb5e56596cd1d0d",
+  "notes": "Oyun modu",
   "minEngine": 45
 }
