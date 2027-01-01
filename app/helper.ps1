@@ -48,7 +48,7 @@ public static class DPNative
         if (c == "Progman" || c == "WorkerW") return "desktop";
         if (IsIconic(h) || c == "Shell_TrayWnd" || c == "XamlExplorerHostIslandWindow"
             || c == "Windows.UI.Core.CoreWindow" || c == "MultitaskingViewFrame" || c == "ForegroundStaging") return AnyApp(ownerPid);
-        if (h != gameWin) { gameWin = h; gameIs = IsGame(ExePath(pid)); }
+        if (h != gameWin) { gameWin = h; gameIs = IsGame(NameOrPath(pid)); note = Describe(h, pid); }
         if (gameIs) return "full"; // pencereli ya da kenarliksiz da olsa oyun oyundur
         IntPtr mon = MonitorFromWindow(h, 2);
         if (mon != MonitorFromWindow(IntPtr.Zero, 1)) return AnyApp(ownerPid); // baska ekran
@@ -61,7 +61,22 @@ public static class DPNative
         return "app";
     }
 
-    static IntPtr gameWin; static bool gameIs;
+    static IntPtr gameWin; static bool gameIs; static string note = "";
+    // Hile korumasi yolu gizlerse islem listesindeki ad kullanilir
+    static string NameOrPath(uint pid)
+    {
+        string p = ExePath(pid); if (p != "") return p;
+        try { using (var x = System.Diagnostics.Process.GetProcessById((int)pid)) return x.ProcessName + ".exe"; } catch (Exception) { return ""; }
+    }
+    // Gunluk icin: one gelen buyuk pencere nasil gorunuyor (baslik yazilmaz)
+    static string Describe(IntPtr h, uint pid)
+    {
+        RECT r; GetWindowRect(h, out r); var mi = new MONITORINFO(); mi.size = Marshal.SizeOf(typeof(MONITORINFO)); GetMonitorInfo(MonitorFromWindow(h, 2), ref mi);
+        long area = (long)(r.r - r.l) * (r.b - r.t), all = (long)(mi.mon.r - mi.mon.l) * (mi.mon.b - mi.mon.t); if (!gameIs && area * 10 < all * 9) return "";
+        var c = new StringBuilder(64); GetClassName(h, c, 64);
+        return Path.GetFileName(NameOrPath(pid).Replace('\\', '/')) + " sinif=" + c + " stil=" + GetWindowLong(h, -16).ToString("X") + " pencere=" + r.l + "," + r.t + "," + r.r + "," + r.b + " ekran=" + mi.mon.l + "," + mi.mon.t + "," + mi.mon.r + "," + mi.mon.b + " oyun=" + gameIs;
+    }
+    public static string Note() { string n = note; note = ""; return n; }
     public static bool IsGame(string path)
     {
         string p = (path ?? "").ToLowerInvariant(), n = Path.GetFileNameWithoutExtension(p.Replace('\\', '/'));
@@ -289,7 +304,7 @@ public static class DPNative
     static readonly string[] quiet = { "chrome", "msedge", "msedgewebview2", "firefox", "opera", "opera_gx", "brave", "vivaldi", "whatsapp", "whatsapp.root", "telegram", "ms-teams", "teams", "slack", "onedrive", "googledrivefs", "dropbox", "notion", "code", "claude", "epicgameslauncher", "epicwebhelper", "steamwebhelper", "galaxyclient", "galaxyclient helper", "curseforge", "modrinth app", "adobe desktop service", "creative cloud", "ccxprocess" };
     public static string GameExe()
     {
-        uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); string p = ExePath(pid); if (p == "") return "?";
+        uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); string p = NameOrPath(pid); if (p == "") return "?";
         string n = Path.GetFileNameWithoutExtension(p).ToLowerInvariant(); return Array.IndexOf(notGames, n) >= 0 ? null : n;
     }
     static readonly System.Collections.Generic.Dictionary<int, uint> slowed = new System.Collections.Generic.Dictionary<int, uint>();
@@ -822,7 +837,7 @@ function Update-Notifs {
 }
 
 [DPNative]::Out = $out
-$gameMode = $false; $game = $null; $gameGone = 0; $powerWas = ''; $nextCalm = 0; $panel = $false
+$notes = 0; $lastNote = ''; $gameMode = $false; $game = $null; $gameGone = 0; $powerWas = ''; $nextCalm = 0; $panel = $false
 function End-Game {
     if ($null -eq $script:game) { return }
     $script:game = $null; [DPNative]::WatchKey($false); [DPNative]::Fps($false) | Out-Null; [DPNative]::PingLoop($false); [DPNative]::Calm($false, '') | Out-Null
@@ -938,7 +953,7 @@ try {
             } catch { if ("$_" -ne $dockErr) { $dockErr = "$_"; Send 'log' ("dock: " + $_) } }
             if ($barHidden) { [DPNative]::Taskbar($false) }
         }
-        if ($notifOn -and $listener -and $now -ge $nextNotif) {
+        if ($notifOn -and $listener -and $null -eq $game -and $now -ge $nextNotif) {
             $nextNotif = $now + $(if ($lastFg -eq 'full') { 3000 } elseif ($notifState -eq 'denied') { 5000 } else { 900 })
             try { Update-Notifs } catch { if ("$($_.Exception.GetType().Name)" -ne $notifErr) { $notifErr = "$($_.Exception.GetType().Name)"; Set-NotifState 'error'; Send 'log' ("bildirim: " + $_) } }
         }
@@ -964,6 +979,7 @@ try {
         if ($now -ge $nextFg) {
             $nextFg = $now + 240
             $fg = [DPNative]::Foreground($OwnerPid)
+            $d = [DPNative]::Note(); if ($d -and $notes -lt 60 -and $d -ne $lastNote) { $notes++; $lastNote = $d; Send 'log' ('pencere: ' + $d + ' durum=' + $fg) }
             if ($fg -and $fg -ne $lastFg) { $lastFg = $fg; Send 'fg' $fg }
         }
         if ($now -ge $nextBin) {

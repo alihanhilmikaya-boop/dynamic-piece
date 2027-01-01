@@ -1,8 +1,8 @@
 {
-  "version": "0.10.1",
-  "file": "app-0.10.1.json.gz",
-  "size": 154021,
-  "sha256": "0f96c0562e6ae9188d5566d4abe9f00d6dbacebb9319fb866e34f165ee1169dc",
-  "notes": "Oyunda kendiliğinden belirmez",
+  "version": "0.10.2",
+  "file": "app-0.10.2.json.gz",
+  "size": 154790,
+  "sha256": "7978c8b357dfa6b117ffb21dacea778eb0008497e9a630c244ba85a84dd51d59",
+  "notes": "Fortnite ve oyun algılama",
   "minEngine": 45
 }

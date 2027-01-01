@@ -101,7 +101,7 @@ function start() {
   startDock();
   watchShots();
   if (store.shot) retireShot(false);
-  (function loop() { trackCursor(); setTimeout(loop, !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
+  (function loop() { trackCursor(); setTimeout(loop, quitting || island.isDestroyed() || !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
   // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
   setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
 }
@@ -110,6 +110,7 @@ function start() {
 // dosya sürüklerken de çalışır.
 let far = false, dragging = false;
 function trackCursor() {
+  if (quitting || island.isDestroyed()) return;
   trackDock();
   if (!island.isVisible()) return;
   const p = screen.getCursorScreenPoint(), b = island.getBounds();
@@ -156,7 +157,7 @@ function applyForeground(state) {
 }
 
 // ---------- Oyun modu ----------
-let cursorSeen = true, game = null, panelOn = false, panelShown = false, fpsNeed = false, fpsAsked = false;
+let keyLogged = false, cursorSeen = true, game = null, panelOn = false, panelShown = false, fpsNeed = false, fpsAsked = false;
 function gameChanged(g) {
   const was = game; game = g || null;
   if (game && !was) {
@@ -267,6 +268,7 @@ function startHelper() {
 function tell(...parts) { if (helper) helper.stdin.write(parts.join('\t') + '\n'); }
 
 function onHelper(m) {
+  if (quitting || island.isDestroyed()) return;
   if (m.type === 'media') island.webContents.send('media', m.data);
   else if (m.type === 'cover') island.webContents.send('cover', m.data);
   else if (m.type === 'fg') setForeground(m.data);
@@ -280,7 +282,7 @@ function onHelper(m) {
   else if (m.type === 'shot') setTimeout(clipShot, 350);
   else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); }
   else if (m.type === 'game') gameChanged(m.data);
-  else if (m.type === 'rctrl') { if (!game) return; if (m.data === 'hold') tell('toggle'); else { panelOn = !panelOn; syncPanel(); } }
+  else if (m.type === 'rctrl') { if (!keyLogged) { keyLogged = true; log('sag ctrl goruldu', foreground, !!game); } if (!game) return; if (m.data === 'hold') tell('toggle'); else { panelOn = !panelOn; syncPanel(); } }
   else if (m.type === 'fps' || m.type === 'ping') island.webContents.send(m.type, m.data);
   else if (m.type === 'fps-state') { fpsNeed = m.data === 5; island.webContents.send('fps-state', m.data); sendSettings(); }
   else if (m.type === 'fps-grant') { fpsAsked = !!m.data; island.webContents.send('note', m.data ? 'FPS izni verildi, oturumu kapatıp aç' : 'FPS izni verilmedi'); sendSettings(); }
