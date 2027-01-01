@@ -56,7 +56,7 @@ const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) *
 
 // ---------- Aç / kapa ----------
 let openT, closeT;
-function open(view) { clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; if (st.view === 'clips') refreshPaste(); } layout(); }
+function open(view) { clearTimeout(openT); clearTimeout(closeT); if (!view && !st.open) view = st.pulse && st.pulse.kind === 'timer' ? 'timer' : st.shot ? 'shot' : ''; endPulse(); if (view) show(view); if (!st.open) { st.open = true; paintClock(); if (st.view === 'clips') refreshPaste(); } layout(); }
 function close() { clearTimeout(openT); clearTimeout(closeT); st.open = false; st.dragging = false; if (document.activeElement) document.activeElement.blur(); layout(); if (['settings', 'volume', 'shot'].includes(st.view)) setTimeout(() => { if (!st.open) show('home'); }, 250);
   if (st.shotUsed) { st.shotUsed = false; dp.invoke('shot-act', 'shelf'); } // işi biten görüntü rafa geçer
 }
@@ -99,8 +99,8 @@ dp.on('media', m => {
   // küçük sapmalarda çubuğu zıplatma
   if (m && (!was || was.key !== m.key || was.playing !== m.playing || Math.abs(nowPos() - m.pos) > 1.5)) { base = m.pos; baseAt = performance.now(); }
   st.media = m; if (!m) setCover(null);
-  $('#title').textContent = m && m.title || 'Çalan bir şey yok';
-  $('#artist').textContent = m && m.title ? m.artist : 'Spotify’dan ya da YouTube’dan bir şey aç, burada görünsün.';
+  $('#title').textContent = m && m.title || '';
+  $('#artist').textContent = m && m.title ? m.artist : '';
   $('#next').disabled = !m || !m.canNext; $('#prev').disabled = !m || !m.canPrev;
   paintTime(); layout();
 });
@@ -136,6 +136,26 @@ $('#seek').onpointerdown = e => { if (!st.media || !st.media.canSeek) return; e.
 $('#seek').onpointermove = e => { if (seeking !== null) { seeking = seekAt(e); setTime(seeking); } };
 $('#seek').onpointerup = () => { if (seeking === null) return; base = seeking; baseAt = performance.now(); dp.send('media', 'seek', seeking); seeking = null; };
 $('#seek').onpointercancel = () => { seeking = null; };
+
+// ---------- Saat ve takvim ----------
+let calShift = 0, calKey = '', calT;
+function paintClock() {
+  const d = new Date(), z = n => String(n).padStart(2, '0'); roll($('#cTime'), z(d.getHours()) + ':' + z(d.getMinutes()));
+  $('#cDate b').textContent = d.toLocaleDateString('tr', { weekday: 'long' }); $('#cDate span').textContent = d.toLocaleDateString('tr', { day: 'numeric', month: 'long' });
+  const key = d.toDateString() + calShift; if (key !== calKey) { calKey = key; paintCal(d); }
+}
+function paintCal(d) {
+  const first = new Date(d.getFullYear(), d.getMonth() + calShift, 1), days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(), lead = (first.getDay() + 6) % 7, g = $('.cg');
+  $('.cm').textContent = first.toLocaleDateString('tr', first.getFullYear() === d.getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }); g.textContent = '';
+  for (const w of ['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz']) g.append(el('i', '', w)); for (let i = 0; i < lead; i++) g.append(el('u'));
+  for (let n = 1; n <= days; n++) g.append(el('u', [(lead + n - 1) % 7 > 4 && 'we', !calShift && n === d.getDate() && 'td'].filter(Boolean).join(' '), String(n)));
+}
+// Takvimin üstünde tekerlek ayı değiştirir, bir süre sonra bugüne döner
+$('#cal').onwheel = e => {
+  const s = Math.sign(e.deltaY); if (!s || performance.now() - (calT?.at || 0) < 140) return; calShift += s; paintClock(); clearTimeout(calT?.id); calT = { at: performance.now(), id: setTimeout(() => { calShift = 0; paintClock(); }, 12000) };
+  if (!REDUCED) $('.cg').animate({ opacity: [0, 1], transform: [`translateY(${s * 9}px)`, 'none'] }, { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' });
+};
+setInterval(() => { if (st.open) paintClock(); }, 1000);
 
 // ---------- Uygulamalar ----------
 dp.on('apps', list => {
@@ -445,5 +465,4 @@ function paintUpdate() {
 $('#updBtn').onclick = () => upd.status === 'available' ? dp.send('update-install') : dp.send('update-check', true);
 $('#quit').onclick = () => dp.send('quit');
 
-$('#title').textContent = 'Çalan bir şey yok'; $('#artist').textContent = 'Spotify’dan ya da YouTube’dan bir şey aç, burada görünsün.';
 paintTimer(); setCover(null); show('home'); draw(); layout(); dp.send('ready');

@@ -1,8 +1,8 @@
 {
-  "version": "0.7.0",
-  "file": "app-0.7.0.json.gz",
-  "size": 118669,
-  "sha256": "3b5722819d74cdf451977aeec1f8775227dca527d566399734b0ca6054214e67",
-  "notes": "Sürüklerken sağ tıkla tıklama",
+  "version": "0.7.1",
+  "file": "app-0.7.1.json.gz",
+  "size": 119777,
+  "sha256": "bc4381ed4754248c64b49c20198f7769ca55715f3ec5463f1824f609979b5ff2",
+  "notes": "Saat ve takvimli ana ekran",
   "minEngine": 45
 }
