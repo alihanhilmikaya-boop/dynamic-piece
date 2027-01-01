@@ -23,7 +23,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {} };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {} };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -172,6 +172,7 @@ function startHelper() {
     if (helperRestarts++ < 5) setTimeout(startHelper, 2000);
   });
   tell('desktop', store.settings.hideIcons ? '0' : '1');
+  if (store.settings.messages) tell('notif', '1');
   for (const s of store.shelf) wantIcon(s.path);
   for (const a of [...appItems, ...store.board]) wantIcon(a.path);
 }
@@ -190,6 +191,9 @@ function onHelper(m) {
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
   else if (m.type === 'shot') setTimeout(clipShot, 350);
   else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); }
+  else if (m.type === 'notif') { const d = m.data; if (d && store.settings.messages && island.isVisible()) island.webContents.send('msg', store.settings.hideMessage && !d.call ? { ...d, body: 'Yeni mesaj' } : d); }
+  else if (['notif-gone', 'notif-call', 'notif-did'].includes(m.type)) island.webContents.send(m.type, m.data);
+  else if (m.type === 'notif-state') { notifState = m.data; island.webContents.send('notif-state', notifState); }
   else if (m.type === 'mixer') { mixer = [].concat(m.data || []); for (const s of mixer) if (s.id !== 'system') wantIcon(s.id); sendMixer(); }
   else if (m.type === 'shellop') { if (shellReply) shellReply(!!m.data); shellReply = null; }
   else if (m.type === 'restored') { if (restoreReply) restoreReply(!!m.data); restoreReply = null; }
@@ -543,6 +547,20 @@ ipcMain.handle('shot-act', async (_, act) => {
   return false;
 });
 
+// ---------- Mesajlar ----------
+let notifState = '';
+const OPEN = { whatsapp: 'whatsapp://', discord: 'discord://' };
+ipcMain.on('msg-act', (_, act, id, which) => {
+  if (!/^\d{1,10}$/.test(String(id))) return;
+  if (act === 'dismiss') tell('ntfremove', id);
+  else if (act === 'accept' || act === 'decline') tell('ntfcall', id, act);
+  else if (act === 'open' && OPEN[which]) {
+    const shortcut = appItems.find(a => a.exe && a.name.toLowerCase().includes(which));
+    shell.openExternal(OPEN[which]).catch(() => { if (shortcut) shell.openPath(shortcut.path); });
+  }
+});
+ipcMain.on('msg-permission', () => { shell.openExternal('ms-settings:privacy-notifications').catch(() => {}); });
+
 // ---------- Kişisel özel günler: yalnızca bu bilgisayarda durur ----------
 ipcMain.on('day-set', (_, k, name) => {
   if (!/^(1[0-2]|[1-9])-(3[01]|[12]\d|[1-9])$/.test(k)) return; name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -654,7 +672,7 @@ function sendSettings() {
   island.webContents.send('update', updater.state());
 }
 ipcMain.on('ready', e => {
-  if (e.sender === island.webContents) { island.webContents.send('days', store.days); sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
+  if (e.sender === island.webContents) { island.webContents.send('days', store.days); sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('notif-state', notifState); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
   sendApps();
 });
 ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });
@@ -714,6 +732,7 @@ ipcMain.on('setting', (_, key, val) => {
   val = !!val;
   if (key === 'autostart') app.setLoginItemSettings({ openAtLogin: val });
   else if (key in store.settings) { store.settings[key] = val; save(); }
+  if (key === 'messages') { if (!val) notifState = ''; tell('notif', val ? '1' : '0'); }
   if (key === 'hideIcons') tell('desktop', val ? '0' : '1');
   sendSettings();
 });

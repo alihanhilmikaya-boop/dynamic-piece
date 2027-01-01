@@ -1,8 +1,8 @@
 {
-  "version": "0.7.4",
-  "file": "app-0.7.4.json.gz",
-  "size": 124019,
-  "sha256": "d53b19b997eea44337f3eb1742055056b9609cccc9dcbef699950c290c297882",
-  "notes": "Kendi özel günlerini ekle",
+  "version": "0.8.0",
+  "file": "app-0.8.0.json.gz",
+  "size": 131295,
+  "sha256": "0e096420e0378e04a6e712c60b5257dc71aed640518e5c96f0581754e0c928a6",
+  "notes": "WhatsApp ve Discord mesajları",
   "minEngine": 45
 }

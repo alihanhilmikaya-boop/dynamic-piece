@@ -492,7 +492,101 @@ function Restore-Item2([string]$path) {
     $false
 }
 
-$iconsShown = $true; $lastFg = ''; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
+# --- Windows bildirimleri: yalnizca WhatsApp ve Discord. Mesaj metni gunluge yazilmaz. ---
+$listener = $null; $notifOn = $false; $notifAsk = $null; $notifState = ''; $seen = $null; $logos = @{}; $calls = @{}; $notifErr = ''
+function Set-NotifState($s) { if ($script:notifState -ne $s) { $script:notifState = $s; Send 'notif-state' $s; Send 'log' ("bildirim izni: " + $s) } }
+function Start-Notifs {
+    try {
+        [void][Windows.UI.Notifications.Management.UserNotificationListener, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
+        [void][Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus, Windows.UI.Notifications.Management, ContentType = WindowsRuntime]
+        [void][Windows.UI.Notifications.UserNotification, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        [void][Windows.UI.Notifications.NotificationKinds, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        $script:listener = [Windows.UI.Notifications.Management.UserNotificationListener]::Current
+        $script:seen = $null
+        if ("$($listener.GetAccessStatus())" -eq 'Allowed') { Set-NotifState 'ok'; return }
+        # Izin penceresi acilir; cevabi beklerken donguyu durdurma
+        $script:notifAsk = $asTask.MakeGenericMethod([Windows.UI.Notifications.Management.UserNotificationListenerAccessStatus]).Invoke($null, @($listener.RequestAccessAsync()))
+    } catch { Set-NotifState 'error'; Send 'log' ("bildirim acilamadi: " + $_) }
+}
+function Get-AppKind($n, $texts) {
+    $id = ''; $name = ''
+    try { $id = "$($n.AppInfo.AppUserModelId)" } catch { }
+    try { $name = "$($n.AppInfo.DisplayInfo.DisplayName)" } catch { }
+    $all = "$id $name"
+    if ($all -match 'whatsapp') { return 'whatsapp' }
+    if ($all -match 'discord') { return 'discord' }
+    foreach ($t in $texts) { if ($t -match '^(web\.)?whatsapp\.com$') { return 'whatsapp' }; if ($t -match '^(ptb\.|canary\.)?discord\.com$') { return 'discord' } }
+    $null
+}
+function Get-Logo($n, $kind) {
+    if ($logos.ContainsKey($kind)) { return $logos[$kind] }
+    $img = $null
+    try {
+        [void][Windows.Foundation.Size, Windows.Foundation, ContentType = WindowsRuntime]
+        $ref = $n.AppInfo.DisplayInfo.GetLogo((New-Object Windows.Foundation.Size(96, 96)))
+        $img = Get-Cover @{ Thumbnail = $ref }
+    } catch { }
+    $logos[$kind] = $img
+    $img
+}
+# Ekrandaki bildirimin tuslari: dogru bildirim oldugundan emin olmak icin arayanin adi da aranir
+function Find-ToastButton([string]$title, [string]$act) {
+    if (-not $script:uia) { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $script:uia = $true }
+    $A = [System.Windows.Automation.AutomationElement]; $T = [System.Windows.Automation.TreeScope]
+    $cls = New-Object System.Windows.Automation.PropertyCondition($A::ClassNameProperty, 'Windows.UI.Core.CoreWindow')
+    $btn = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $want = if ($act -eq 'accept') { '^(kabul|yan.tla|cevapla|accept|answer|join|kat.l)' } else { '^(reddet|decline|reject|yoksay|ignore|kapat$)' }
+    foreach ($w in $A::RootElement.FindAll($T::Children, $cls)) {
+        $named = $false
+        foreach ($e in $w.FindAll($T::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { if ("$($e.Current.Name)".Contains($title)) { $named = $true; break } }
+        if (-not $named) { continue }
+        foreach ($b in $w.FindAll($T::Descendants, $btn)) { if ("$($b.Current.Name)" -match $want -and "$($b.Current.AutomationId)" -ne 'DismissButton') { return $b } }
+    }
+    $null
+}
+$listType = [Type]::GetType('System.Collections.Generic.IReadOnlyList`1')
+# Sohbette gecen 'ariyor' sozu arama sanilmasin diye satirin tamami uymali
+$callLine = '^((gelen )?(sesli |g.r.nt.l. )?arama|(seni |sizi )?ar.yor|incoming( voice| video)? call|(is )?calling( you)?)[ .!\u2026]*$'
+$callTitle = '(ar.yor|is calling( you)?)[ .!\u2026]*$'
+function Update-Notifs {
+    if ($null -ne $notifAsk) {
+        if (-not $notifAsk.IsCompleted) { return }
+        $r = "$($notifAsk.Result)"; $script:notifAsk = $null
+        Set-NotifState $(if ($r -eq 'Allowed') { 'ok' } else { 'denied' })
+    }
+    if ("$($listener.GetAccessStatus())" -ne 'Allowed') { Set-NotifState 'denied'; return }
+    Set-NotifState 'ok'
+    $list = Await ($listener.GetNotificationsAsync([Windows.UI.Notifications.NotificationKinds]::Toast)) ($listType.MakeGenericType([Windows.UI.Notifications.UserNotification]))
+    $now = @{}; $first = $null -eq $seen
+    foreach ($n in $list) {
+        $id = "$($n.Id)"; $now[$id] = $true
+        if ($first -or $seen.ContainsKey($id)) { continue }
+        $texts = @()
+        try { $b = $n.Notification.Visual.GetBinding('ToastGeneric'); if ($b) { $texts = @($b.GetTextElements() | ForEach-Object { "$($_.Text)" } | Where-Object { $_ }) } } catch { }
+        $kind = Get-AppKind $n $texts
+        if (-not $kind) { continue }
+        $texts = @($texts | Where-Object { $_ -notmatch '^((web|ptb|canary)\.)?(whatsapp|discord)\.com$' })
+        $title = if ($texts.Count) { $texts[0] } else { '' }
+        $body = if ($texts.Count -gt 1) { ($texts[1..($texts.Count - 1)] -join "`n") } else { '' }
+        if ($body.Length -gt 400) { $body = $body.Substring(0, 400) }
+        $call = ($title -match $callTitle) -or @($body -split "`n" | Where-Object { $_ -match $callLine }).Count -gt 0
+        Send 'notif' @{ id = $id; app = $kind; title = $title; body = $body; call = [bool]$call; logo = (Get-Logo $n $kind) }
+        if ($call) { $calls[$id] = @{ title = $title; tries = 0; found = $false } }
+    }
+    $script:seen = $now
+    foreach ($id in @($calls.Keys)) {
+        if (-not $now.ContainsKey($id)) { $calls.Remove($id); Send 'notif-gone' $id; continue }
+        $c = $calls[$id]
+        if (-not $c.found -and $c.tries -lt 6 -and $c.title) {
+            $c.tries++
+            $yes = $null -ne (Find-ToastButton $c.title 'accept'); $no = $null -ne (Find-ToastButton $c.title 'decline')
+            if ($yes -or $no) { $c.found = $true; Send 'notif-call' @{ id = $id; accept = $yes; decline = $no } }
+            elseif ($c.tries -eq 6) { Send 'log' ("arama tuslari bulunamadi") }
+        }
+    }
+}
+
+$iconsShown = $true; $lastFg = ''; $nextNotif = 0; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $clock = [Diagnostics.Stopwatch]::StartNew(); $nextMedia = 0; $nextDesk = 0
 $read = $in.ReadLineAsync()
@@ -513,6 +607,16 @@ try {
                         Send 'icon' $png $a[1]
                     }
                     'bin' { $nextBin = 0 }
+                    'notif' { $notifOn = $a[1] -eq '1'; if ($notifOn) { Start-Notifs; $nextNotif = 0 } else { $listener = $null; $notifAsk = $null; $notifState = ''; $calls.Clear() } }
+                    'ntfremove' { if ($listener) { $listener.RemoveNotification([uint32]$a[1]) } }
+                    'ntfcall' {
+                        $ok = $false
+                        if ($calls.ContainsKey($a[1])) {
+                            $b = Find-ToastButton $calls[$a[1]].title $a[2]
+                            if ($b) { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $ok = $true }
+                        }
+                        Send 'notif-did' @{ id = $a[1]; ok = $ok }
+                    }
                     'mixer' { $mixer = $a[1] -eq '1'; $nextMix = 0 }
                     'setvol' { [DPNative]::SetVolume($a[1], [double]::Parse($a[2], $inv), [int]$a[3]); $nextVol = $clock.ElapsedMilliseconds + 400; $nextMix = $clock.ElapsedMilliseconds + 700 }
                     'shellop' { [DPNative]::ShellOp($a[1], $a[2], $a[3]) }
@@ -544,6 +648,10 @@ try {
         }
         $now = $clock.ElapsedMilliseconds
         $r = [DPNative]::Result(); if ($r -ge 0) { Send 'shellop' ($r -eq 1) }
+        if ($notifOn -and $listener -and $now -ge $nextNotif) {
+            $nextNotif = $now + $(if ($lastFg -eq 'full') { 3000 } elseif ($notifState -eq 'denied') { 5000 } else { 900 })
+            try { Update-Notifs } catch { if ("$($_.Exception.GetType().Name)" -ne $notifErr) { $notifErr = "$($_.Exception.GetType().Name)"; Set-NotifState 'error'; Send 'log' ("bildirim: " + $_) } }
+        }
         if ([DPNative]::NewShot($OwnerPid)) { Send 'shot' $true }
         if ($now -ge $nextVol) {
             $nextVol = $now + $(if ($mixer) { 450 } elseif ($lastFg -eq 'full') { 5000 } else { 1200 })

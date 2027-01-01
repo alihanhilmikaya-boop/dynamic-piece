@@ -23,7 +23,7 @@ function tick(t) {
   if (!busy) sendHit();
 }
 function sendHit() {
-  if (st.pulse && !st.open) return dp.send('hit', { x: CX - 175, y: 0, w: 350, h: 88 });
+  if (st.pulse && !st.open) { const [w, h] = card(); return dp.send('hit', { x: CX - w / 2, y: 0, w, h }); }
   if (tiny()) return dp.send('hit', { x: CX - 66, y: 0, w: 132, h: 28, pass: true });
   if (hidden()) return dp.send('hit', { x: CX - 120, y: 0, w: 240, h: 1, pass: true }); // yalnızca ekranın en üst kenarı
   const pad = st.open ? 14 : 0, w = Math.max(g.w.to, st.open ? g.w.v : 0) + pad * 2, h = g.h.to + pad;
@@ -45,13 +45,14 @@ function layout() {
     st.media && st.media.title ? '' : 'idle', st.media && !(st.media.dur > 0) && 'no-time', st.media && st.media.canSeek && 'can-seek'].filter(Boolean).join(' ');
   const lw = kind.includes('media') ? 262 : kind === 'timer' ? 226 : kind === 'files' ? 236 : 190;
   root.style.setProperty('--live-w', lw + 'px');
-  const t = st.open ? [640, openH(), 14, 34, 45] : pul ? [350, 88, 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
+  const t = st.open ? [640, openH(), 14, 34, 45] : pul ? [...card(), 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
   ['w', 'h', 'ear', 'r', 'shade'].forEach((k, i) => { g[k].to = t[i]; g[k].k = st.open ? 300 : 360; g[k].c = st.open ? 25 : 33; });
   g.shade.c = 36; g.ear.c = 36;
-  dp.send('keys', st.hover && !hid && !tin); sendHit(); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+  dp.send('keys', st.hover && !hid && !tin && !talk()); sendHit(); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
 }
 
-const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 252 : 216;
+const talk = () => !!st.pulse && ['msg', 'call'].includes(st.pulse.kind), card = () => talk() ? [420, 96] : [350, 88];
+const openH = () => st.view === 'volume' ? 74 + volH() : st.view === 'settings' ? 324 : 216;
 const volH = () => Math.min(258, Math.max(142, 51 + Math.max(1, st.mix.length) * 42));
 
 // ---------- Aç / kapa ----------
@@ -65,6 +66,7 @@ function leave() { clearTimeout(closeT); closeT = setTimeout(() => { if (!st.hov
 dp.on('hover', on => {
   if (on) st.passed = false;
   st.hover = on; clearTimeout(openT); clearTimeout(closeT);
+  if (talk() && !st.open) { if (on) clearTimeout(pulseT); else if (st.pulse.kind === 'msg') pulseT = setTimeout(msgOut, 2200); return; } // kartın üstündeyken bekler
   if (on) { if (!st.open) openT = setTimeout(() => open(), away() ? 190 : 130); } else if (!st.fileDrag) leave();
   layout();
 });
@@ -73,7 +75,7 @@ dp.on('foreground', f => { st.fg = f; layout(); });
 dp.on('overlay', on => { st.overlay = on; if (on) { st.hover = false; close(); } });
 // Bir şeyi tutarken fare çentiğin dışına taşsa da tutma sürer
 for (const [t, on] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false]]) addEventListener(t, () => dp.send('grab', on), true);
-addEventListener('mousedown', () => { if (!st.open) open(); });
+addEventListener('mousedown', () => { if (!st.open && !talk()) open(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
 
 const order = ['home', 'files', 'clips', 'timer', 'shot', 'volume', 'settings'];
@@ -322,11 +324,37 @@ document.querySelectorAll('.rail').forEach(r => r.addEventListener('wheel', e =>
 // ---------- Kısa bildirim ----------
 let pulseT;
 function pulse(kind, title, sub, ms) {
-  if (st.open) return false; clearTimeout(pulseT); st.pulse = { kind }; $('.p-text b').textContent = title; $('.p-text span').textContent = sub; layout();
+  if (st.open) return false; if (talk() && st.pulse.kind === 'call' && kind !== 'timer') return false; clearTimeout(pulseT); msgNow = null; st.pulse = { kind }; $('.p-text b').textContent = title; $('.p-text span').textContent = sub; layout();
   if (!REDUCED) $('.p-text').animate({ opacity: [0, 1], transform: ['translateX(-12px)', 'none'] }, { duration: 480, delay: 210, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
   pulseT = setTimeout(() => { endPulse(); layout(); }, ms); return true;
 }
-function endPulse() { clearTimeout(pulseT); if (st.pulse && st.pulse.kind === 'timer') hush(); st.pulse = null; }
+function endPulse() { clearTimeout(pulseT); if (talk()) msgNow = null; else if (msgQ.length) setTimeout(() => { if (!st.pulse && !st.open && msgQ.length) msgShow(msgQ.shift()); }, 600); if (st.pulse && st.pulse.kind === 'timer') hush(); st.pulse = null; }
+
+// ---------- Mesajlar ve aramalar ----------
+const msgQ = []; let msgNow = null, tapT;
+function msgShow(m) {
+  const same = msgNow && talk() && msgNow.app === m.app && msgNow.title === m.title && !m.call, more = same ? (msgNow.more || 0) + 1 : 0; msgNow = { ...m, more };
+  const pic = $('.m-pic img'); if (m.logo) pic.src = 'data:image/png;base64,' + m.logo; else { const a = st.apps.find(x => x.name.toLowerCase().includes(m.app) && x.icon); if (a) pic.src = a.icon; else pic.removeAttribute('src'); }
+  $('.m-top b').textContent = m.title || (m.app === 'whatsapp' ? 'WhatsApp' : 'Discord'); $('.m-top span').textContent = (m.app === 'whatsapp' ? 'WhatsApp' : 'Discord') + (more ? ', ' + (more + 1) + ' mesaj' : ''); $('#msg p').textContent = m.body || (m.call ? 'Arıyor' : 'Yeni mesaj');
+  $('#mYes').hidden = !m.call; $('#mNo').hidden = true; $('#mYes').dataset.act = 'open'; $('#mYes').setAttribute('aria-label', 'Uygulamayı aç');
+  const kind = m.call ? 'call' : 'msg', fresh = !st.pulse || st.pulse.kind !== kind; clearTimeout(pulseT); st.pulse = { kind }; layout();
+  if (!fresh && !REDUCED) $('.m-text').animate({ opacity: [0, 1], transform: ['translateY(-9px)', 'none'] }, { duration: 340, easing: 'cubic-bezier(.22,1,.36,1)' });
+  if (!st.hover) pulseT = setTimeout(msgOut, m.call ? 45000 : Math.min(11000, 5200 + m.body.length * 35));
+}
+function msgOut() { clearTimeout(pulseT); clearTimeout(tapT); if (talk()) st.pulse = null; msgNow = null; layout(); if (msgQ.length) setTimeout(() => { if (!st.pulse && !st.open && msgQ.length) msgShow(msgQ.shift()); }, 420); }
+dp.on('msg', m => {
+  if (st.open) return toast((m.title ? m.title + ': ' : '') + (m.body || 'Yeni mesaj').replace(/\n/g, ' '));
+  if (st.pulse && (st.pulse.kind === 'timer' || (st.pulse.kind === 'call' && !m.call))) { msgQ.push(m); if (msgQ.length > 5) msgQ.shift(); return; }
+  msgShow(m);
+});
+dp.on('notif-gone', id => { if (msgNow && msgNow.call && msgNow.id === id) msgOut(); });
+dp.on('notif-call', c => { if (!msgNow || msgNow.id !== c.id) return; if (c.accept) { $('#mYes').dataset.act = 'accept'; $('#mYes').setAttribute('aria-label', 'Yanıtla'); } $('#mNo').hidden = !c.decline; });
+dp.on('notif-did', r => { if (r.ok) return msgNow && msgNow.id === r.id && msgOut(); if (msgNow && msgNow.id === r.id) { dp.send('msg-act', 'open', r.id, msgNow.app); msgOut(); } }); // tuşa basılamadıysa uygulamayı aç
+for (const b of ['#mYes', '#mNo']) $(b).onclick = e => { e.stopPropagation(); if (!msgNow) return; const a = b === '#mNo' ? 'decline' : $(b).dataset.act; dp.send('msg-act', a, msgNow.id, msgNow.app); if (a === 'open') msgOut(); };
+// Tek tık uygulamayı açar, çift tık kartı geri gönderir ve Windows'un listesinden siler
+$('#msg').onclick = e => { if (e.target.closest('button') || !msgNow) return; clearTimeout(tapT); if (e.detail > 1) { dp.send('msg-act', 'dismiss', msgNow.id, msgNow.app); return msgOut(); } const m = msgNow; tapT = setTimeout(() => { dp.send('msg-act', 'open', m.id, m.app); msgOut(); }, 260); };
+dp.on('notif-state', s => { const p = $('#perm'); p.hidden = !['denied', 'error'].includes(s); p.textContent = s === 'error' ? 'Desteklenmiyor' : 'İzin ver'; p.disabled = s === 'error'; });
+$('#perm').onclick = e => { e.preventDefault(); dp.send('msg-permission'); };
 
 // ---------- Ekran görüntüsü ----------
 dp.on('shot', s => {
