@@ -25,25 +25,17 @@ function render() {
     if ((at ? at.nextSibling : dock.firstChild) !== n) dock.insertBefore(n, at ? at.nextSibling : dock.firstChild); at = n;
   }
   if (at ? at.nextSibling !== st : dock.firstChild !== st) dock.append(st);
-  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); scale = Math.floor(SIZE * scale * devicePixelRatio) / (SIZE * devicePixelRatio); dock.style.zoom = scale; paintGlass();
+  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); scale = Math.floor(SIZE * scale * devicePixelRatio) / (SIZE * devicePixelRatio); dock.style.zoom = scale; barGlass.draw();
   crisp();
   if (shown && !REDUCED) for (const [k, n] of nodes) { const d = (old.get(k) ?? n.offsetLeft) - n.offsetLeft; if (Math.abs(d) > 2 && Math.abs(d) < 400) n.animate({ transform: [`translateX(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' }); }
   hit();
 }
 dp.on('dock', l => { items = l; render(); });
 
-// ---------- Buzlu cam ----------
-// Cam, duvar kâğıdının barın arkasına denk gelen kısmının bulanık halidir. Böylece bir uygulamanın üstündeyken arkadaki yazılar görünmez.
-let wall = null, glassKey = '';
-dp.on('glass', async w => { const i = new Image(); try { i.src = w.src; await i.decode(); } catch { return; } wall = { i, ...w }; glassKey = ''; paintGlass(); });
-function paintGlass() {
-  if (!wall) return; const key = [scale, innerWidth, devicePixelRatio].join(); if (key === glassKey) return; glassKey = key;
-  const c = glass.firstChild, x = c.getContext('2d'), W = innerWidth, H = 96; c.width = W; c.height = H; c.style.width = W / scale + 'px'; c.style.height = H / scale + 'px'; c.style.marginLeft = -W / 2 / scale + 'px';
-  x.filter = 'blur(26px) saturate(1.5)'; x.drawImage(wall.i, (W - wall.w) / 2, H - wall.h, wall.w, wall.h + 60); x.filter = 'none';
-  const d = x.getImageData(0, 0, W, H).data, m = [0, 0, 0]; let n = 0; for (let i = 0; i < d.length; i += 404) { m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; n++; } for (let k = 0; k < 3; k++) m[k] /= n; const lum = (m[0] * .3 + m[1] * .59 + m[2] * .11) / 255;
-  x.fillStyle = `rgba(20,21,26,${(.34 + .34 * lum).toFixed(3)})`; x.fillRect(0, 0, W, H); // açık duvar kâğıdında daha çok koyult: beyaz yazı hep okunsun
-  const base = [33, 34, 39]; document.documentElement.style.setProperty('--tint', m.map((v, k) => Math.round(base[k] * .86 + Math.min(150, v) * .14)).join());
-}
+// ---------- Sıvı cam ----------
+const barGlass = Liquid.add(glass, { rad: 26, edge: 20, bend: 34, frost: .5, dark: .2, rect: () => { const w = dock.offsetWidth * scale, h = 70 * scale; return { x: (innerWidth - w) / 2, y: innerHeight - 10 * scale - h, w, h, zoom: scale }; } });
+const menuGlass = Liquid.add(menu, { rad: 18, edge: 15, bend: 22, frost: .95, dark: .5, rect: () => ({ x: menu.offsetLeft, y: menu.offsetTop, w: menu.offsetWidth, h: menu.offsetHeight }) });
+addEventListener('mousemove', e => { barGlass.light(e.clientX, e.clientY, true); if (menuOpen) menuGlass.light(e.clientX, e.clientY, true); });
 
 // Dururken ve büyümüşken ayrı ayrı, ekran pikseline tam oturan iki resim
 function crisp() { const px = Math.round(SIZE * scale * devicePixelRatio); for (const n of nodes.values()) if (n.src && n.px !== px) { n.px = px; const lo = el('img', 'lo'), hi = el('img', 'hi'); const src = n.src; even(src).then(u => { if (n.src !== src || n.px !== px) return; sharp(lo, u, SIZE * scale); sharp(hi, u, SIZE * scale * (1 + GROW)); n.firstChild.replaceChildren(lo, hi); }); } }
@@ -62,8 +54,10 @@ function placeTip() { const r = tipFor.firstChild.getBoundingClientRect(), w = t
 function noTip() { tipFor = null; tip.classList.remove('on'); }
 
 // ---------- Göster / sakla ----------
+// Masaüstünde cam berrak, bir uygulamanın üstünde buzlu
+dp.on('glass-mode', clear => { barGlass.frost = clear ? .5 : .97; barGlass.draw(); });
 dp.on('dock-show', on => { shown = on; document.body.classList.toggle('show', on); if (!on) { noTip(); closeMenu(); closePanel(); } hit(); setTimeout(hit, 650); });
-dp.on('dock-hover', on => { over = on; if (on) dp.send('dock-act', 'tools'); if (!on) { mx = -1e4; noTip(); if (menuOpen) menuT = setTimeout(closeMenu, 500); } else clearTimeout(menuT); wake(); });
+dp.on('dock-hover', on => { over = on; if (on) dp.send('dock-act', 'tools'); if (!on) { mx = -1e4; barGlass.light(0, 0, false); menuGlass.light(0, 0, false); noTip(); if (menuOpen) menuT = setTimeout(closeMenu, 500); } else clearTimeout(menuT); wake(); });
 function hit() {
   const w = dock.offsetWidth * scale; let r = { x: (innerWidth - w) / 2 - 8, y: innerHeight - 92 * scale, w: w + 16, h: 92 }; if (over) { r.y -= 34; r.h += 34; }
   if (menuOpen) { const m = menu.getBoundingClientRect(), x = Math.min(r.x, m.left - 10), y = m.top - 10; r = { x, y, w: Math.max(r.x + r.w, m.right + 10) - x, h: innerHeight - y }; }
@@ -93,9 +87,9 @@ function bounce(n) { if (REDUCED || n.hop) return; n.hop = true; n.classList.add
 // ---------- Menü ----------
 let menuT; const line = (t, fn, red) => { const b = el('button', red ? 'red' : '', el('span', '', t)); b.onclick = () => { closeMenu(); fn(); }; return b; };
 function openMenu(n, only) {
-  const a = n.item; if (!a || a.id[0] === '#') return; closePanel(); clearTimeout(menuT); noTip(); menu.textContent = ''; for (const w of a.wins.slice(0, 9)) menu.append(line(w.title, () => dp.send('dock-act', 'focus', w.h)));
+  const a = n.item; if (!a || a.id[0] === '#') return; closePanel(); clearTimeout(menuT); noTip(); menu.replaceChildren(menuGlass.canvas); for (const w of a.wins.slice(0, 9)) menu.append(line(w.title, () => dp.send('dock-act', 'focus', w.h)));
   if (!only) { if (a.wins.length) menu.append(el('hr')); menu.append(line(a.wins.length ? 'Yeni pencere' : 'Aç', () => { bounce(n); dp.send('dock-act', 'launch', a.id); }), line(a.pinned ? 'Dynamic Bar’dan kaldır' : 'Dynamic Bar’a sabitle', () => dp.send('dock-pin', a.id, !a.pinned, a.name))); if (a.wins.length) menu.append(el('hr'), line(a.wins.length > 1 ? 'Tüm pencereleri kapat' : 'Kapat', () => { for (const w of a.wins) dp.send('dock-act', 'close', w.h); }, true)); }
-  menuOpen = true; wake(); const r = n.getBoundingClientRect(), w = menu.offsetWidth; menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; menu.style.top = innerHeight - 92 * scale - menu.offsetHeight + 'px'; menu.style.visibility = 'visible';
+  menuOpen = true; wake(); const r = n.getBoundingClientRect(), w = menu.offsetWidth; menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; menu.style.top = innerHeight - 92 * scale - menu.offsetHeight + 'px'; menu.style.visibility = 'visible'; menuGlass.draw();
   menu.animate(REDUCED ? { opacity: [0, 1] } : { opacity: [0, 1], transform: ['translateY(12px) scale(.86)', 'none'] }, { duration: 400, easing: springEasing(420, 32, .4) }); hit();
 }
 function closeMenu() { clearTimeout(menuT); if (!menuOpen) return; menuOpen = false; menu.style.visibility = 'hidden'; hit(); wake(); }

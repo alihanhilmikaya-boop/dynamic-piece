@@ -1,8 +1,8 @@
 {
-  "version": "0.12.0",
-  "file": "app-0.12.0.json.gz",
-  "size": 202162,
-  "sha256": "c3c02e9ab937ee6b8ec5546794825c908dd2f5d76f1e11037a98a15aa0cd50b0",
-  "notes": "Dynamic Bar yeni tasarım",
+  "version": "0.13.0",
+  "file": "app-0.13.0.json.gz",
+  "size": 207003,
+  "sha256": "335ec23c7fe45a8ce07eb51bf8dbcb6d62e7c8d9043f3dd6af22a5552bf776ea",
+  "notes": "Sıvı cam tasarımı",
   "minEngine": 45
 }
