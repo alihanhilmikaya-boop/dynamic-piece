@@ -1,8 +1,8 @@
 {
-  "version": "0.11.4",
-  "file": "app-0.11.4.json.gz",
-  "size": 199344,
-  "sha256": "d5e5054a0f0e015bd61511170b5159c0b6db49805eb72e0d0f426efae2464dea",
-  "notes": "Barın adı Dynamic Bar",
+  "version": "0.12.0",
+  "file": "app-0.12.0.json.gz",
+  "size": 202162,
+  "sha256": "c3c02e9ab937ee6b8ec5546794825c908dd2f5d76f1e11037a98a15aa0cd50b0",
+  "notes": "Dynamic Bar yeni tasarım",
   "minEngine": 45
 }

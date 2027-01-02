@@ -47,3 +47,13 @@ async function resample(src, px) {
 }
 // img'yi hemen gösterir, sonra ekrandaki boyuna göre keskin haliyle değiştirir
 function sharp(img, src, size) { img.src = src; img.alt = ''; const go = async () => { const s = Math.round((size || Math.min(img.offsetWidth, img.offsetHeight)) * devicePixelRatio); if (s < 8 || s > 200) return; const u = await resample(src, s); if (img.src === src) img.src = u; }; size ? go() : requestAnimationFrame(go); return img; }
+
+// Logoları aynı görsel ağırlığa getir: düz kare resmin köşesini yuvarla, kutuyu dolduran logoyu yuvarlak olanlarla denk duracak kadar küçült
+const evenCache = new Map();
+function even(src) {
+  if (evenCache.has(src)) return evenCache.get(src); if (evenCache.size > 200) evenCache.clear(); const job = (async () => { try {
+    const i = new Image(); i.src = src; await i.decode(); const w = i.naturalWidth, h = i.naturalHeight, S = Math.max(w, h), c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }); if (!S) return src; c.width = c.height = S; x.drawImage(i, (S - w) / 2, (S - h) / 2);
+    const d = x.getImageData(0, 0, S, S).data, at = (X, Y) => d[(Y * S + X) * 4 + 3]; let sum = 0, n = 0; for (let k = 3; k < d.length; k += 4) { sum += d[k]; n++; } const full = sum / n / 255, e = Math.max(1, Math.round(S * .02)), square = [[e, e], [S - 1 - e, e], [e, S - 1 - e], [S - 1 - e, S - 1 - e]].every(([X, Y]) => at(X, Y) > 200);
+    if (!square && full < .86) return src; const pad = S * (48 / 44 - 1) / 2, T = Math.round(S + pad * 2); c.width = c.height = T; if (square) { x.beginPath(); x.roundRect(pad, pad, S, S, S * .24); x.clip(); } x.drawImage(i, pad + (S - w) / 2, pad + (S - h) / 2); return c.toDataURL();
+  } catch { return src; } })(); evenCache.set(src, job); return job;
+}

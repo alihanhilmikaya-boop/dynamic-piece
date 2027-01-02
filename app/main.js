@@ -191,6 +191,16 @@ function stopDock() {
   if (!dockWin) return; tell('dock', '0'); const w = dockWin; dockWin = null; dockReady = dockShown = dockOver = false; if (panelOpen) { panelOpen = false; tell('presses', '0'); wantMixer('dock', false); } endPeek(); windows = null; syncTaskbar(); w.destroy();
 }
 function placeDock() { if (!dockWin) return; const b = screen.getPrimaryDisplay().bounds, w = Math.min(DW, b.width); dockWin.setBounds({ x: Math.round(b.x + (b.width - w) / 2), y: b.y + b.height - DH, width: w, height: DH }); }
+// Duvar kâğıdının küçük bir kopyası: barın buzlu camı bundan yapılır, resim bilgisayardan çıkmaz
+let wallAt = 0;
+function sendGlass() {
+  if (!dockWin || !dockReady) return; const f = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Themes', 'TranscodedWallpaper');
+  fs.stat(f, (e, s) => {
+    if (e || s.mtimeMs === wallAt || !dockWin) return; wallAt = s.mtimeMs;
+    fs.readFile(f, (err, buf) => { if (err || !dockWin) return; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return; const z = img.getSize(), d = screen.getPrimaryDisplay().bounds, k = Math.min(z.width / d.width, z.height / d.height), w = Math.round(d.width * k), h = Math.round(d.height * k);
+      dockWin.webContents.send('glass', { src: img.crop({ x: Math.floor((z.width - w) / 2), y: Math.floor((z.height - h) / 2), width: w, height: h }).resize({ width: 192, height: Math.round(192 * d.height / d.width), quality: 'best' }).toDataURL(), w: d.width, h: d.height }); });
+  });
+}
 function sendDock() {
   if (!dockWin || !dockReady) return; const l = dockTool.build(store.dock, windows || []);
   for (const i of l) wantIcon(i.id); dockWin.webContents.send('dock', l.map(i => ({ ...i, icon: iconCache.get(i.id) || null }))); showDock();
@@ -204,7 +214,7 @@ function syncTaskbar() {
 function showDock() {
   if (!dockWin || !dockReady) return; const busy = foreground === 'full' || overlayOpen || !!peeking;
   const on = !busy && (startOpen || panelOpen || !store.settings.autoHide || foreground === 'desktop' || dockOver || dockNear);
-  if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) { if (!dockWin.isVisible()) dockWin.showInactive(); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.moveTop(); } }
+  if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) { sendGlass(); if (!dockWin.isVisible()) dockWin.showInactive(); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.moveTop(); } }
 }
 function trackDock() {
   if (!dockWin || !dockReady || foreground === 'full') { low = false; return; } const p = screen.getCursorScreenPoint(), b = dockWin.getBounds(), d = screen.getPrimaryDisplay().bounds, end = d.y + d.height, here = p.x >= d.x && p.x < d.x + d.width && p.y < end + 4, x = p.x - b.x, y = p.y - b.y;
@@ -215,7 +225,7 @@ function trackDock() {
   if (now !== dockOver) { dockOver = now; dockWin.setIgnoreMouseEvents(!now); dockWin.webContents.send('dock-hover', now); dockAway = Date.now(); }
   if (!now && dockShown && !near && Date.now() - dockAway < 450) return; showDock();
 }
-ipcMain.on('dock-ready', () => { dockReady = true; dockWin.webContents.send('volume', volume); sendDock(); syncTaskbar(); showDock(); });
+ipcMain.on('dock-ready', () => { dockReady = true; wallAt = 0; sendGlass(); dockWin.webContents.send('volume', volume); sendDock(); syncTaskbar(); showDock(); });
 const isRect = r => r && Number.isFinite(r.x + r.y + r.w + r.h), inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 let dockHit2 = null;
 ipcMain.on('dock-hit', (_, r, more) => { if (isRect(r)) dockHit = r; dockHit2 = isRect(more) ? more : null; });

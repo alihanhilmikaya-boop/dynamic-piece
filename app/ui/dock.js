@@ -1,5 +1,5 @@
 'use strict';
-const dock = document.querySelector('#dock'), tip = document.querySelector('#tip'), menu = document.querySelector('#menu');
+const dock = document.querySelector('#dock'), glass = document.querySelector('#glass'), tip = document.querySelector('#tip'), menu = document.querySelector('#menu');
 const st = document.querySelector('#st') || el('div'), panel = document.querySelector('#panel'); st.id = 'st'; let panelOn = null;
 const SIZE = 48, CELL = 58, GROW = .46, REACH = 120;
 let items = [], nodes = new Map(), shown = false, over = false, mx = -1e4, raf = 0, last = 0, drag = null, menuOpen = false, scale = 1;
@@ -15,7 +15,7 @@ function render() {
   if (drag && drag.live) return; const list = [START, APPS, ...items.filter(i => i.pinned)], extra = items.filter(i => !i.pinned), old = new Map([...nodes].map(([k, n]) => [k, n.offsetLeft])); dock.querySelectorAll('.s').forEach(s => s.remove());
   const want = [...list, ...(extra.length ? ['|'] : []), ...extra, '|'], keep = new Set(want.filter(w => w !== '|').map(w => w.id));
   for (const [k, n] of nodes) if (!keep.has(k)) { nodes.delete(k); n.remove(); }
-  let at = null;
+  let at = glass;
   for (const w of want) {
     let n; if (w === '|') n = el('div', 's'); else {
       n = nodes.get(w.id); if (!n) { n = make(w); nodes.set(w.id, n); if (shown && !REDUCED) n.animate({ opacity: [0, 1], transform: ['translateY(18px) scale(.5)', 'none'] }, { duration: 460, easing: 'cubic-bezier(.22,1,.36,1)' }); }
@@ -25,15 +25,28 @@ function render() {
     if ((at ? at.nextSibling : dock.firstChild) !== n) dock.insertBefore(n, at ? at.nextSibling : dock.firstChild); at = n;
   }
   if (at ? at.nextSibling !== st : dock.firstChild !== st) dock.append(st);
-  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); scale = Math.floor(SIZE * scale * devicePixelRatio) / (SIZE * devicePixelRatio); dock.style.zoom = scale;
+  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); scale = Math.floor(SIZE * scale * devicePixelRatio) / (SIZE * devicePixelRatio); dock.style.zoom = scale; paintGlass();
   crisp();
   if (shown && !REDUCED) for (const [k, n] of nodes) { const d = (old.get(k) ?? n.offsetLeft) - n.offsetLeft; if (Math.abs(d) > 2 && Math.abs(d) < 400) n.animate({ transform: [`translateX(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' }); }
   hit();
 }
 dp.on('dock', l => { items = l; render(); });
 
+// ---------- Buzlu cam ----------
+// Cam, duvar kâğıdının barın arkasına denk gelen kısmının bulanık halidir. Böylece bir uygulamanın üstündeyken arkadaki yazılar görünmez.
+let wall = null, glassKey = '';
+dp.on('glass', async w => { const i = new Image(); try { i.src = w.src; await i.decode(); } catch { return; } wall = { i, ...w }; glassKey = ''; paintGlass(); });
+function paintGlass() {
+  if (!wall) return; const key = [scale, innerWidth, devicePixelRatio].join(); if (key === glassKey) return; glassKey = key;
+  const c = glass.firstChild, x = c.getContext('2d'), W = innerWidth, H = 96; c.width = W; c.height = H; c.style.width = W / scale + 'px'; c.style.height = H / scale + 'px'; c.style.marginLeft = -W / 2 / scale + 'px';
+  x.filter = 'blur(26px) saturate(1.5)'; x.drawImage(wall.i, (W - wall.w) / 2, H - wall.h, wall.w, wall.h + 60); x.filter = 'none';
+  const d = x.getImageData(0, 0, W, H).data, m = [0, 0, 0]; let n = 0; for (let i = 0; i < d.length; i += 404) { m[0] += d[i]; m[1] += d[i + 1]; m[2] += d[i + 2]; n++; } for (let k = 0; k < 3; k++) m[k] /= n; const lum = (m[0] * .3 + m[1] * .59 + m[2] * .11) / 255;
+  x.fillStyle = `rgba(20,21,26,${(.34 + .34 * lum).toFixed(3)})`; x.fillRect(0, 0, W, H); // açık duvar kâğıdında daha çok koyult: beyaz yazı hep okunsun
+  const base = [33, 34, 39]; document.documentElement.style.setProperty('--tint', m.map((v, k) => Math.round(base[k] * .86 + Math.min(150, v) * .14)).join());
+}
+
 // Dururken ve büyümüşken ayrı ayrı, ekran pikseline tam oturan iki resim
-function crisp() { const px = Math.round(SIZE * scale * devicePixelRatio); for (const n of nodes.values()) if (n.src && n.px !== px) { n.px = px; const lo = el('img', 'lo'), hi = el('img', 'hi'); sharp(lo, n.src, SIZE * scale); sharp(hi, n.src, SIZE * scale * (1 + GROW)); n.firstChild.replaceChildren(lo, hi); } }
+function crisp() { const px = Math.round(SIZE * scale * devicePixelRatio); for (const n of nodes.values()) if (n.src && n.px !== px) { n.px = px; const lo = el('img', 'lo'), hi = el('img', 'hi'); const src = n.src; even(src).then(u => { if (n.src !== src || n.px !== px) return; sharp(lo, u, SIZE * scale); sharp(hi, u, SIZE * scale * (1 + GROW)); n.firstChild.replaceChildren(lo, hi); }); } }
 
 // ---------- Büyüme: imlece yakın simgeler yumuşakça yükselir ----------
 function tick(t) {
