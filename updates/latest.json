@@ -1,8 +1,8 @@
 {
-  "version": "0.13.0",
-  "file": "app-0.13.0.json.gz",
-  "size": 207003,
-  "sha256": "335ec23c7fe45a8ce07eb51bf8dbcb6d62e7c8d9043f3dd6af22a5552bf776ea",
-  "notes": "Sıvı cam tasarımı",
+  "version": "0.14.0",
+  "file": "app-0.14.0.json.gz",
+  "size": 208795,
+  "sha256": "6a4b9949734b626024718138ad372849206e8837c333ff77a0c1b900823354b2",
+  "notes": "Cam çentik, ayarlardan açılıp kapanır",
   "minEngine": 45
 }

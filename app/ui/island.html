@@ -3,6 +3,7 @@
 <title>Dynamic Piece</title><link rel="stylesheet" href="island.css"></head>
 <body>
 <svg id="shape" width="860" height="380" aria-hidden="true"><path id="body" fill="#000"/></svg>
+<div id="lens" aria-hidden="true"></div>
 <main id="clip">
   <section id="live" aria-hidden="true">
     <div class="live-left"><svg id="liveRing" class="mini" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle class="arc" cx="12" cy="12" r="9" pathLength="100"/></svg><img id="liveCover" alt=""><svg id="liveTray" viewBox="0 0 24 24"><path d="M4 13.5 6.4 6.6A2 2 0 0 1 8.3 5.2h7.4a2 2 0 0 1 1.9 1.4L20 13.5v3.3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4.2 13.5h4.3l1.3 2.2h4.4l1.3-2.2h4.3"/></svg></div>
@@ -93,6 +94,7 @@
         <label><span>Süre uygulamada da görünsün</span><input type="checkbox" data-key="timerInApps"></label>
         <label><span>Dynamic Bar</span><input type="checkbox" data-key="dock"></label>
         <label><span>Windows görev çubuğunu gizle</span><input type="checkbox" data-key="hideTaskbar"></label>
+        <label><span>Cam çentik</span><input type="checkbox" data-key="glass"></label>
         <label><span>Windows tuşu Başlat’ı açsın</span><input type="checkbox" data-key="winKey"></label>
         <label><span>Mesajları göster <button id="perm" hidden>İzin ver</button></span><input type="checkbox" data-key="messages"></label>
         <label><span>Mesaj içeriğini gizle</span><input type="checkbox" data-key="hideMessage"></label>
@@ -103,4 +105,4 @@
     </div>
   </section>
 </main>
-<script src="spring.js"></script><script src="days.js"></script><script src="island.js"></script></body></html>
+<script src="spring.js"></script><script src="glass.js"></script><script src="days.js"></script><script src="island.js"></script></body></html>

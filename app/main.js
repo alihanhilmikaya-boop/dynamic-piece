@@ -25,7 +25,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true, winKey: true }, startPins: null, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '' };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true, winKey: true, glass: true }, startPins: null, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '' };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -157,7 +157,7 @@ function applyForeground(state) {
   foreground = state;
   if (state === 'full' && !overlayOpen) { if (!(game && panelOn)) island.hide(); inside = false; applyMouse(); setKeys(false); island.webContents.send('hover', false); }
   else if (!island.isVisible()) { island.showInactive(); island.setAlwaysOnTop(true, 'screen-saver'); }
-  if (state === 'full') closeStart(); syncWinKey(); island.webContents.send('foreground', state); showDock(); syncPanel();
+  if (state === 'full') closeStart(); else if (state === 'desktop') sendGlass();  syncWinKey(); island.webContents.send('foreground', state); showDock(); syncPanel();
 }
 
 // ---------- Oyun modu ----------
@@ -201,7 +201,7 @@ function sendGlass(again) {
     fs.readFile(f, (err, buf) => {
       if (err) { wallAt = 0; return; } const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return; const z = img.getSize(), k = Math.min(z.width / d.width, z.height / d.height), w = Math.floor(d.width * k), h = Math.floor(d.height * k), W = Math.min(1600, w);
       const jpg = img.crop({ x: Math.floor((z.width - w) / 2), y: Math.floor((z.height - h) / 2), width: w, height: h }).resize({ width: W, height: Math.round(W * d.height / d.width), quality: 'best' }).toJPEG(90);
-      wallMsg = { src: 'data:image/jpeg;base64,' + jpg.toString('base64'), x: d.x, y: d.y, w: d.width, h: d.height }; if (dockReady) give(dockWin); give(startWin);
+      wallMsg = { src: 'data:image/jpeg;base64,' + jpg.toString('base64'), x: d.x, y: d.y, w: d.width, h: d.height }; if (dockReady) give(dockWin); give(startWin); if (store.settings.glass) give(island);
     });
   });
 }
@@ -871,7 +871,7 @@ function sendSettings() {
   island.webContents.send('update', updater.state());
 }
 ipcMain.on('ready', e => {
-  if (e.sender === island.webContents) { island.webContents.send('days', store.days); sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); island.webContents.send('bin', binCount); island.webContents.send('notif-state', notifState); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
+  if (e.sender === island.webContents) { island.webContents.send('days', store.days); sendShelf(); sendClips(); sendSettings(); island.webContents.send('foreground', foreground); if (store.settings.glass) sendGlass(island); island.webContents.send('bin', binCount); island.webContents.send('notif-state', notifState); island.webContents.send('volume', volume); island.webContents.send('timer', store.timer); }
   sendApps();
 });
 ipcMain.on('hit', (_, r) => { hit = r; applyMouse(); });
@@ -935,6 +935,7 @@ ipcMain.on('setting', (_, key, val) => {
   if (key === 'dock') { if (val) startDock(); else stopDock(); }
   if (key === 'hideTaskbar') syncTaskbar();
   if (key === 'winKey') syncWinKey();
+  if (key === 'glass' && store.settings.glass) sendGlass(island);
   if (key === 'messages') { if (!val) notifState = ''; tell('notif', val ? '1' : '0'); }
   if (key === 'hideIcons') tell('desktop', val ? '0' : '1');
   sendSettings();

@@ -5,6 +5,10 @@ const st = { open: false, hover: false, dragging: false, view: 'home', fg: 'desk
 // ---------- Şekil ----------
 const g = { w: new Spring(190), h: new Spring(32), ear: new Spring(7), r: new Spring(12), shade: new Spring(0) };
 let raf = 0, last = 0;
+// Cam hali: ayardan açılır; oyun panelinde ve ekran kartı uygun değilse çentik siyah kalır
+const lens = Liquid.add(document.querySelector('#lens'), { off: true, frost: .9, dark: .4, sun: [-.62, .78], rect: () => ({ x: CX - g.w.v / 2, y: 0, w: g.w.v, h: g.h.v, px: 40, py: 44, ear: Math.max(0, Math.min(g.ear.v, g.h.v - g.r.v)), shade: Math.max(0, g.shade.v / 100) }) });
+function setLens() { const on = !!st.settings.glass && !st.panel; if (lens.off === !on) return; lens.off = !on; root.classList.toggle('lens', on); draw(); }
+addEventListener('mousemove', e => { if (!lens.off) lens.light(e.clientX, e.clientY, true); }); dp.on('hover', on => { if (!on && !lens.off) lens.light(0, 0, false); });
 function outline(w, h, e, r) {
   // Üstte ekran kenarına akan ters köşeler, altta Apple tarzı sürekli eğrilik
   const a = CX - w / 2, b = CX + w / 2; r = Math.min(r, h / 1.3, w / 2.6); e = Math.min(e, h - r * 1.25 < 0 ? h * .25 : e);
@@ -15,6 +19,7 @@ function draw() {
   const p = g.h.v < .6 ? 'M0 0Z' : outline(g.w.v, g.h.v, Math.max(0, g.ear.v), Math.max(1, g.r.v));
   $('#body').setAttribute('d', p); $('#clip').style.clipPath = `path("${p}")`;
   $('#shape').style.setProperty('--shade', Math.max(0, g.shade.v / 100).toFixed(3));
+  if (!lens.off) { const c = lens.canvas.style; c.left = CX - g.w.v / 2 - 40 + 'px'; c.visibility = g.h.v < 4 ? 'hidden' : 'visible'; lens.edge = Math.max(6, Math.min(24, g.h.v * .36)); lens.bend = lens.edge * 1.3; lens.rad = Math.max(1, g.r.v); lens.draw(); }
 }
 function tick(t) {
   const dt = Math.max(.001, Math.min(.032, (t - last) / 1000)); last = t; let busy = false;
@@ -44,7 +49,7 @@ function layout() {
   const kind = liveKind(), hid = hidden(), tin = tiny(), pul = !!st.pulse && !st.open, bump = st.hover && !st.open;
   document.body.className = [st.open && 'open', hid && 'hid', tin && 'tiny', pul && 'pulse pk-' + st.pulse.kind, 'v-' + st.view, st.lit && 'lit', st.toasting && 'toasting', !st.vol && 'no-audio', timing() && 't-on', st.timer && st.timer.paused && 't-paused', st.dragging && st.over && 'over-' + st.over, kind && 'has-live live-' + kind, st.media && st.media.playing && 'playing', st.dragging && 'dragging',
     st.media && st.media.title ? '' : 'idle', st.media && !(st.media.dur > 0) && 'no-time', st.media && st.media.canSeek && 'can-seek'].filter(Boolean).join(' ');
-  const lw = kind.includes('media') ? 262 : kind === 'timer' ? 226 : kind === 'files' ? 236 : 190;
+  setLens(); const lw = kind.includes('media') ? 262 : kind === 'timer' ? 226 : kind === 'files' ? 236 : 190;
   root.style.setProperty('--live-w', lw + 'px');
   if (st.panel) document.body.classList.add('gm'); if (st.noFps) document.body.classList.add('no-fps');
   const t = st.panel ? [gameW(), 32, 7, 12, 0] : st.open ? [640, openH(), 14, 34, 45] : pul ? [...card(), 12, 28, 34] : tin ? (st.hover ? [142, 32, 8, 13, 14] : [132, 28, 7, 12, 0]) : hid ? [lw - 40, 0, 0, 10, 0] : bump ? [lw + 14, 37, 8, 14, 22] : [lw, 32, 7, 12, 0];
@@ -505,7 +510,7 @@ dp.on('mixer', l => {
 });
 
 // ---------- Ayarlar ----------
-dp.on('settings', s => { st.settings = s; document.querySelectorAll('[data-key]').forEach(i => { i.checked = !!s[i.dataset.key]; }); paintUpdate(); st.noFps = !s.fps || s.fpsNeed; const fg = $('#fpsGrant'); fg.hidden = !s.fpsNeed; fg.disabled = !!s.fpsAsked; fg.textContent = s.fpsAsked ? 'Oturumu aç kapat' : 'İzin ver'; layout(); });
+dp.on('settings', s => { st.settings = s; setLens(); document.querySelectorAll('[data-key]').forEach(i => { i.checked = !!s[i.dataset.key]; }); paintUpdate(); st.noFps = !s.fps || s.fpsNeed; const fg = $('#fpsGrant'); fg.hidden = !s.fpsNeed; fg.disabled = !!s.fpsAsked; fg.textContent = s.fpsAsked ? 'Oturumu aç kapat' : 'İzin ver'; layout(); });
 document.querySelectorAll('[data-key]').forEach(i => { i.onchange = () => dp.send('setting', i.dataset.key, i.checked); });
 let upd = { status: 'idle' };
 dp.on('update', u => { upd = u; paintUpdate(); });

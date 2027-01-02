@@ -200,3 +200,11 @@ body:not(.open) #full * { pointer-events:none!important; }
 .g-m { display:none; align-items:center; gap:9px; padding-left:14px; margin-left:0; position:relative; } .g-m::before { content:""; position:absolute; left:0; top:4px; bottom:4px; width:1px; background:rgba(255,255,255,.18); } .gm:not(.idle) .g-m { display:flex; } .g-m img { width:21px; height:21px; border-radius:6px; object-fit:cover; } .g-m img:not([src]) { display:none; } .g-m .bars { display:flex; }
 #gPlay { width:26px; height:26px; border-radius:13px; display:grid; place-items:center; margin-right:-6px; transition:background .2s,transform .3s var(--out); } #gPlay:hover { background:var(--fill2); } #gPlay:active { transform:scale(.86); } #gPlay svg { grid-area:1/1; width:15px; height:15px; fill:#fff; stroke:none; transition:opacity .18s,transform .3s var(--out); }
 .pk-game .p-pic { display:none; } .pk-game #pulse { justify-content:center; text-align:center; }
+
+/* ---------- Cam çentik ---------- Cam ancak ekran kartı çizebildiğinde (.liquid) görünür; yoksa siyah kalır */
+#lens { display:none; } .lens.liquid #lens { display:block; } #lens .lq { position:absolute; top:0; pointer-events:none; } .lens.liquid #shape { display:none; }
+.lens.liquid { --ink2:rgba(255,255,255,.72); --ink3:rgba(255,255,255,.5); }
+.lens.liquid :is(#appsBtn,#bin,.clip,#cover,.m-pic) { background-color:rgba(255,255,255,.1); box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),inset 1px 1px 1px rgba(255,255,255,.16); }
+.lens.liquid :is(#appsBtn,#bin,.clip):hover { background-color:rgba(255,255,255,.17); } .lens.liquid .over-bin #bin { background-color:rgba(255,69,58,.3); }
+.lens.liquid :is(.empty,.paste:disabled) { background-color:rgba(255,255,255,.07); } .lens.liquid .can .body,.lens.liquid #bin:hover .body,.lens.liquid .over-bin #bin .body { fill:rgba(255,255,255,.06); }
+.lens.liquid #settings input:not(:checked) { background:rgba(255,255,255,.2); } .lens.liquid nav button.on,.lens.liquid .icon.on { box-shadow:inset 1px 1px 1px rgba(255,255,255,.2); }
