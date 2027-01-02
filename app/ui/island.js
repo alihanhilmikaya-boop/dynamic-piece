@@ -6,7 +6,7 @@ const st = { open: false, hover: false, dragging: false, view: 'home', fg: 'desk
 const g = { w: new Spring(190), h: new Spring(32), ear: new Spring(7), r: new Spring(12), shade: new Spring(0) };
 let raf = 0, last = 0;
 // Cam hali: ayardan açılır; oyun panelinde ve ekran kartı uygun değilse çentik siyah kalır
-const lens = Liquid.add(document.querySelector('#lens'), { off: true, frost: .9, dark: .4, sun: [-.62, .78], rect: () => ({ x: CX - g.w.v / 2, y: 0, w: g.w.v, h: g.h.v, px: 40, py: 44, ear: Math.max(0, Math.min(g.ear.v, g.h.v - g.r.v)), shade: Math.max(0, g.shade.v / 100) }) });
+const lens = Liquid.add(document.querySelector('#lens'), { off: true, frost: .22, cap: .36, busy: .86, sun: [-.62, .78], rect: () => ({ x: CX - g.w.v / 2, y: 0, w: g.w.v, h: g.h.v, px: 40, py: 44, ear: Math.max(0, Math.min(g.ear.v, g.h.v - g.r.v)), shade: Math.max(0, g.shade.v / 100) }) });
 function setLens() { const on = !!st.settings.glass && !st.panel; if (lens.off === !on) return; lens.off = !on; root.classList.toggle('lens', on); draw(); }
 addEventListener('mousemove', e => { if (!lens.off) lens.light(e.clientX, e.clientY, true); }); dp.on('hover', on => { if (!on && !lens.off) lens.light(0, 0, false); });
 function outline(w, h, e, r) {
@@ -19,7 +19,7 @@ function draw() {
   const p = g.h.v < .6 ? 'M0 0Z' : outline(g.w.v, g.h.v, Math.max(0, g.ear.v), Math.max(1, g.r.v));
   $('#body').setAttribute('d', p); $('#clip').style.clipPath = `path("${p}")`;
   $('#shape').style.setProperty('--shade', Math.max(0, g.shade.v / 100).toFixed(3));
-  if (!lens.off) { const c = lens.canvas.style; c.left = CX - g.w.v / 2 - 40 + 'px'; c.visibility = g.h.v < 4 ? 'hidden' : 'visible'; lens.edge = Math.max(6, Math.min(24, g.h.v * .36)); lens.bend = lens.edge * 1.3; lens.rad = Math.max(1, g.r.v); lens.draw(); }
+  if (!lens.off) { const c = lens.canvas.style; c.left = CX - g.w.v / 2 - 40 + 'px'; c.visibility = g.h.v < 4 ? 'hidden' : 'visible'; lens.edge = Math.max(6, Math.min(24, g.h.v * .36)); lens.bend = lens.edge * 1.6; lens.rad = Math.max(1, g.r.v); lens.draw(); }
 }
 function tick(t) {
   const dt = Math.max(.001, Math.min(.032, (t - last) / 1000)); last = t; let busy = false;
@@ -331,7 +331,7 @@ document.querySelectorAll('.rail').forEach(r => r.addEventListener('wheel', e =>
 
 // ---------- Kısa bildirim ----------
 let pulseT;
-function pulse(kind, title, sub, ms) {
+function pulse(kind, title, sub, ms) { if (!st.open) Liquid.clear();
   if (st.open) return false; if (talk() && st.pulse.kind === 'call' && kind !== 'timer') return false; clearTimeout(pulseT); msgNow = null; st.pulse = { kind }; $('.p-text b').textContent = title; $('.p-text span').textContent = sub; layout();
   if (!REDUCED) $('.p-text').animate({ opacity: [0, 1], transform: ['translateX(-12px)', 'none'] }, { duration: 480, delay: 210, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
   pulseT = setTimeout(() => { endPulse(); layout(); }, ms); return true;

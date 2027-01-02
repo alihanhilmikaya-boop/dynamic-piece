@@ -203,8 +203,8 @@ body:not(.open) #full * { pointer-events:none!important; }
 
 /* ---------- Cam çentik ---------- Cam ancak ekran kartı çizebildiğinde (.liquid) görünür; yoksa siyah kalır */
 #lens { display:none; } .lens.liquid #lens { display:block; } #lens .lq { position:absolute; top:0; pointer-events:none; } .lens.liquid #shape { display:none; }
-.lens.liquid { --ink2:rgba(255,255,255,.72); --ink3:rgba(255,255,255,.5); }
-.lens.liquid :is(#appsBtn,#bin,.clip,#cover,.m-pic) { background-color:rgba(255,255,255,.1); box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),inset 1px 1px 1px rgba(255,255,255,.16); }
-.lens.liquid :is(#appsBtn,#bin,.clip):hover { background-color:rgba(255,255,255,.17); } .lens.liquid .over-bin #bin { background-color:rgba(255,69,58,.3); }
-.lens.liquid :is(.empty,.paste:disabled) { background-color:rgba(255,255,255,.07); } .lens.liquid .can .body,.lens.liquid #bin:hover .body,.lens.liquid .over-bin #bin .body { fill:rgba(255,255,255,.06); }
-.lens.liquid #settings input:not(:checked) { background:rgba(255,255,255,.2); } .lens.liquid nav button.on,.lens.liquid .icon.on { box-shadow:inset 1px 1px 1px rgba(255,255,255,.2); }
+.lens.liquid { --ink2:rgba(255,255,255,.78); --ink3:rgba(255,255,255,.56); --fill:rgba(255,255,255,.09); --fill2:rgba(255,255,255,.14); }
+.lens.liquid #clip { text-shadow:0 1px 3px rgba(0,0,0,.34); } .lens.liquid :is(nav,.right,.controls) svg { filter:drop-shadow(0 1px 2px rgba(0,0,0,.3)); }
+.lens.liquid :is(#appsBtn,#bin,.clip,#cover,.m-pic) { background-color:rgba(255,255,255,.07); } .lens.liquid :is(#appsBtn,#bin,.clip):hover { background-color:rgba(255,255,255,.13); } .lens.liquid .over-bin #bin { background-color:rgba(255,69,58,.3); }
+.lens.liquid :is(.empty,.paste:disabled) { background-color:rgba(255,255,255,.05); } .lens.liquid .can .body,.lens.liquid #bin:hover .body,.lens.liquid .over-bin #bin .body { fill:rgba(255,255,255,.05); }
+.lens.liquid #settings input:not(:checked) { background:rgba(255,255,255,.2); }

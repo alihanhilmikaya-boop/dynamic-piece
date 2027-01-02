@@ -131,5 +131,5 @@ dp.on('home', (d, fresh) => {
 dp.on('close', () => { isOpen = false; closeMenu(); document.body.classList.remove('open'); box.animate(REDUCED ? { opacity: 0 } : { opacity: 0, transform: 'translateY(26px) scale(.97)' }, { duration: 170, easing: 'cubic-bezier(.4,0,.9,.6)', fill: 'forwards' }).onfinish = () => { if (!isOpen) dp.send('start-hidden'); }; });
 
 // Sıvı cam
-const boxGlass = Liquid.add(box, { rad: 32, edge: 24, bend: 30, frost: .96, dark: .6, rect: () => ({ x: 20, y: 14, w: box.offsetWidth, h: box.offsetHeight }) });
+const boxGlass = Liquid.add(box, { rad: 32, edge: 24, bend: 38, frost: .85, cap: .26, busy: .95, rect: () => ({ x: 20, y: 14, w: box.offsetWidth, h: box.offsetHeight }) });
 addEventListener('mousemove', e => boxGlass.light(e.clientX, e.clientY, true)); document.documentElement.addEventListener('mouseleave', () => boxGlass.light(0, 0, false)); addEventListener('focus', boxGlass.draw);

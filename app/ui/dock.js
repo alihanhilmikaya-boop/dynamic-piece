@@ -33,8 +33,8 @@ function render() {
 dp.on('dock', l => { items = l; render(); });
 
 // ---------- Sıvı cam ----------
-const barGlass = Liquid.add(glass, { rad: 26, edge: 20, bend: 34, frost: .5, dark: .2, rect: () => { const w = dock.offsetWidth * scale, h = 70 * scale; return { x: (innerWidth - w) / 2, y: innerHeight - 10 * scale - h, w, h, zoom: scale }; } });
-const menuGlass = Liquid.add(menu, { rad: 18, edge: 15, bend: 22, frost: .95, dark: .5, rect: () => ({ x: menu.offsetLeft, y: menu.offsetTop, w: menu.offsetWidth, h: menu.offsetHeight }) });
+const barGlass = Liquid.add(glass, { rad: 26, edge: 24, bend: 40, frost: .12, cap: .46, busy: .8, rect: () => { const w = dock.offsetWidth * scale, h = 70 * scale; return { x: (innerWidth - w) / 2, y: innerHeight - 10 * scale - h, w, h, zoom: scale }; } });
+const menuGlass = Liquid.add(menu, { rad: 18, edge: 15, bend: 22, frost: .8, cap: .3, busy: .95, rect: () => ({ x: menu.offsetLeft, y: menu.offsetTop, w: menu.offsetWidth, h: menu.offsetHeight }) });
 addEventListener('mousemove', e => { barGlass.light(e.clientX, e.clientY, true); if (menuOpen) menuGlass.light(e.clientX, e.clientY, true); });
 
 // Dururken ve büyümüşken ayrı ayrı, ekran pikseline tam oturan iki resim
@@ -54,8 +54,6 @@ function placeTip() { const r = tipFor.firstChild.getBoundingClientRect(), w = t
 function noTip() { tipFor = null; tip.classList.remove('on'); }
 
 // ---------- Göster / sakla ----------
-// Masaüstünde cam berrak, bir uygulamanın üstünde buzlu
-dp.on('glass-mode', clear => { barGlass.frost = clear ? .5 : .97; barGlass.draw(); });
 dp.on('dock-show', on => { shown = on; document.body.classList.toggle('show', on); if (!on) { noTip(); closeMenu(); closePanel(); } hit(); setTimeout(hit, 650); });
 dp.on('dock-hover', on => { over = on; if (on) dp.send('dock-act', 'tools'); if (!on) { mx = -1e4; barGlass.light(0, 0, false); menuGlass.light(0, 0, false); noTip(); if (menuOpen) menuT = setTimeout(closeMenu, 500); } else clearTimeout(menuT); wake(); });
 function hit() {

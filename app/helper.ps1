@@ -13,7 +13,7 @@ function Send($type, $data, $id) {
 }
 
 Add-Type -AssemblyName PresentationCore, WindowsBase, System.Xaml, System.Runtime.WindowsRuntime
-Add-Type -ReferencedAssemblies PresentationCore, WindowsBase, System.Xaml -TypeDefinition @'
+Add-Type -ReferencedAssemblies PresentationCore, WindowsBase, System.Xaml, System.Drawing -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -117,6 +117,30 @@ public static class DPNative
         if (on == presses) return; presses = on; if (!on) return;
         var t = new System.Threading.Thread(delegate() { bool was = true; while (presses) { bool now = Buttons(); if (now && !was) Out.WriteLine("{\"type\":\"press\",\"data\":true}"); was = now; System.Threading.Thread.Sleep(25); } });
         t.IsBackground = true; t.Start();
+    }
+    // Camin arkasi: birincil ekranin istenen parcasinin tek karesi (bellekte kalir)
+    public static void Behind(int id, double fx, double fy, double fw, double fh)
+    {
+        System.Threading.ThreadPool.QueueUserWorkItem(delegate
+        {
+            string s = "null";
+            try
+            {
+                int W = GetSystemMetrics(0), H = GetSystemMetrics(1), w = Math.Max(1, (int)Math.Round(fw * W)), h = Math.Max(1, (int)Math.Round(fh * H));
+                using (var b = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen((int)Math.Round(fx * W), (int)Math.Round(fy * H), 0, 0, new System.Drawing.Size(w, h));
+                    using (var m = new MemoryStream())
+                    {
+                        System.Drawing.Imaging.ImageCodecInfo jpg = null; foreach (var c in System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpg = c;
+                        var p = new System.Drawing.Imaging.EncoderParameters(1); p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);
+                        b.Save(m, jpg, p); s = "\"" + Convert.ToBase64String(m.ToArray()) + "\"";
+                    }
+                }
+            }
+            catch (Exception) { }
+            Out.WriteLine("{\"type\":\"behind\",\"id\":" + id + ",\"data\":" + s + "}");
+        });
     }
     public static void Lock() { LockWorkStation(); }
     public static void Sleep() { var t = new System.Threading.Thread(delegate() { SetSuspendState(false, false, false); }); t.IsBackground = true; t.Start(); }
@@ -653,6 +677,7 @@ public static class DPNative
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISimpleAudioVolume { void SetMasterVolume(float f, ref Guid c); void GetMasterVolume(out float f); void SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); void GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("powrprof.dll")] static extern bool SetSuspendState(bool hibernate, bool force, bool noWake);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
@@ -983,6 +1008,7 @@ try {
                         Send 'fps-grant' $ok
                     }
                     'dock' { $dock = $a[1] -eq '1'; $lastDock = $null; $nextDock = 0 }
+                    'behind' { $c = [Globalization.CultureInfo]::InvariantCulture; [DPNative]::Behind([int]$a[1], [double]::Parse($a[2], $c), [double]::Parse($a[3], $c), [double]::Parse($a[4], $c), [double]::Parse($a[5], $c)) }
                     'winkey' { [DPNative]::WinKey($a[1] -eq '1', $OwnerPid) }
                     'hot' { [DPNative]::Hot($a[1]) }
                     'presses' { [DPNative]::WatchPress($a[1] -eq '1') }

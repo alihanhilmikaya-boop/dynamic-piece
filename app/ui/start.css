@@ -3,7 +3,7 @@
 html,body { height:100%; overflow:hidden; background:transparent; color:#fff; cursor:default; font:400 13px/1.35 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
 button { font:inherit; color:inherit; background:none; border:0; outline:0; cursor:default; text-align:left; } [hidden] { display:none!important; }
 svg { display:block; fill:none; stroke:currentColor; stroke-width:1.600; stroke-linecap:round; stroke-linejoin:round; }
-#box { position:fixed; inset:14px 20px 20px; display:flex; flex-direction:column; border-radius:32px; overflow:hidden; background:rgba(24,24,27,.965); box-shadow:0 8px 18px rgba(0,0,0,.3); opacity:0; transform-origin:50% 100%; }
+#box { position:fixed; inset:14px 20px 20px; display:flex; flex-direction:column; border-radius:32px; overflow:hidden; background:rgba(24,24,27,.965); box-shadow:0 8px 18px rgba(0,0,0,.2); opacity:0; transform-origin:50% 100%; }
 body:not(.open) { pointer-events:none; }
 #bar { flex:none; display:flex; align-items:center; height:64px; padding:0 18px 0 24px; gap:14px; border-bottom:1px solid var(--line); } #bar > svg { width:22px; height:22px; color:var(--ink2); }
 #q { flex:1; min-width:0; height:40px; background:none; border:0; outline:0; color:#fff; font:inherit; font-size:18px; letter-spacing:-.1px; user-select:text; caret-color:var(--blue); } #q::placeholder { color:var(--ink3); } #q::selection { background:#0a5fc2; }
