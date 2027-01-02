@@ -185,7 +185,7 @@ setInterval(() => { if (st.open) paintClock(); }, 1000);
 // ---------- Uygulamalar ----------
 dp.on('apps', list => {
   st.apps = list; const box = $('.minis'); box.textContent = '';
-  list.slice(0, 6).forEach((a, i) => { const e = a.icon ? el('img') : el('i'); if (a.icon) { e.src = a.icon; e.alt = ''; } e.style.setProperty('--i', i); box.append(e); });
+  list.slice(0, 6).forEach((a, i) => { const e = a.icon ? el('img') : el('i'); if (a.icon) sharp(e, a.icon); e.style.setProperty('--i', i); box.append(e); });
 });
 $('#appsBtn').onclick = () => dp.send('apps-toggle');
 
@@ -197,7 +197,7 @@ let seenF, seenC;
 dp.on('shelf', list => {
   const rail = $('#files .rail'), at = rail.scrollLeft; st.shelf = list; rail.textContent = '';
   for (const f of list) {
-    let pic; if (f.icon) { pic = el('img'); pic.src = f.icon; pic.alt = ''; } else { pic = svg('M7 3.500h7l4.500 4.500v12.500H7zM14 3.500V8h4.500'); pic.classList.add('ph'); }
+    let pic; if (f.icon) { pic = sharp(el('img'), f.icon); } else { pic = svg('M7 3.500h7l4.500 4.500v12.500H7zM14 3.500V8h4.500'); pic.classList.add('ph'); }
     const t = markNew(el('div', 'tile file' + (f.missing ? ' missing' : ''), pic, el('div', 'n', f.missing ? 'Dosya taşınmış ya da silinmiş' : f.name), xBtn(() => dp.send('files-remove', f.id))), f.id, seenF);
     t.title = f.name; t.draggable = true; t.style.webkitUserDrag = 'element';
     t.ondragstart = e => { e.preventDefault(); if (!f.missing) { ownDrag = f; dp.send('files-drag', f.id); } };
@@ -488,11 +488,11 @@ function paintMixer(fresh) {
   st.mix.forEach((s, i) => {
     let n = old.get(s.id); old.delete(s.id);
     if (!n) {
-      const b = mutes(), row = n = el('div', 'vr', b, s.icon ? Object.assign(el('img'), { src: s.icon, alt: '' }) : el('div', 'ph'), el('div', 'vn', s.name), el('div', 'slider', el('i')), el('div', 'pc')); n.dataset.id = s.id; n.title = s.name;
+      const b = mutes(), row = n = el('div', 'vr', b, s.icon ? sharp(el('img'), s.icon) : el('div', 'ph'), el('div', 'vn', s.name), el('div', 'slider', el('i')), el('div', 'pc')); n.dataset.id = s.id; n.title = s.name;
       const cur = () => st.mix.find(x => x.id === s.id) || s; slide(n, s.id, () => cur().level, v => { cur().level = v; cur().muted = false; level(row, v, false); });
       b.onclick = () => { const c = cur(); c.muted = !c.muted; level(row, c.level, c.muted); dp.send('volume', s.id, undefined, c.muted); grabbed = s.id; setTimeout(() => { if (grabbed === s.id) grabbed = null; }, 900); };
       if (!REDUCED) n.animate({ opacity: [0, 1], transform: ['translateY(-14px)', 'none'] }, { duration: 460, delay: 60 + i * 45, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
-    } else if (s.icon && n.querySelector('.ph')) n.querySelector('.ph').replaceWith(Object.assign(el('img'), { src: s.icon, alt: '' }));
+    } else if (s.icon && n.querySelector('.ph')) n.querySelector('.ph').replaceWith(sharp(el('img'), s.icon));
     n.classList.toggle('live', s.active); level(n, s.level, s.muted); if (box.children[i + 1] !== n) box.insertBefore(n, box.children[i + 1] || null);
   });
   old.forEach(n => n.remove()); if (!st.mix.length) box.append(el('div', 'vquiet', 'Ses çıkaran bir uygulama açılınca burada görünür.'));

@@ -8,7 +8,7 @@ let shown = null, data = { apps: [], pins: [], recents: [], profile: {} }, icons
 // ---------- Simgeler: yalnızca görünen satırlar için istenir ----------
 const eye = new IntersectionObserver(l => { for (const e of l) if (e.isIntersecting) { eye.unobserve(e.target); dp.send('start-icon', e.target.dataset.id); } }, { rootMargin: '160px' });
 function pic(a) { if (a.svg) return svg(a.svg); const n = el('div', 'ic ph'); n.dataset.id = a.id; setPic(n, icons.get(a.id)); if (!icons.has(a.id)) eye.observe(n); return n; }
-function setPic(n, src) { if (!src) return; n.className = 'ic'; const i = el('img'); i.src = src; i.alt = ''; n.replaceChildren(i); }
+function setPic(n, src) { if (!src) return; n.className = 'ic'; const i = el('img'); n.replaceChildren(i); sharp(i, src); }
 dp.on('icon', (id, src) => { icons.set(id, src); document.querySelectorAll('.ic.ph').forEach(n => { if (n.dataset.id === id) setPic(n, src); }); });
 
 // ---------- Satırlar ----------

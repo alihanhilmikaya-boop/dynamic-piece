@@ -7,7 +7,7 @@ const byPath = p => apps.find(a => a.path === p) || pins.find(a => a.path === p)
 const nodeOf = p => $$('.row,.card,.fitem').find(n => n.dataset.path === p && !n.classList.contains('ghost'));
 
 // ---------- Çizim ----------
-function icon(a) { const e = el(a.icon ? 'img' : 'div', 'pic'); if (a.icon) { e.src = a.icon; e.alt = ''; } return e; }
+function icon(a) { const e = el(a.icon ? 'img' : 'div', 'pic'); if (a.icon) sharp(e, a.icon); return e; }
 function item(a, cls) {
   const n = el('div', cls, el('span', '', icon(a), el('div', 'name', a.name)));
   n.dataset.path = a.path; n.tabIndex = 0;

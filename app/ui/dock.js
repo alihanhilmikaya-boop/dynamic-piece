@@ -19,23 +19,27 @@ function render() {
   for (const w of want) {
     let n; if (w === '|') n = el('div', 's'); else {
       n = nodes.get(w.id); if (!n) { n = make(w); nodes.set(w.id, n); if (shown && !REDUCED) n.animate({ opacity: [0, 1], transform: ['translateY(18px) scale(.5)', 'none'] }, { duration: 460, easing: 'cubic-bezier(.22,1,.36,1)' }); }
-      if (w.icon && n.src !== w.icon) { n.src = w.icon; const i = el('img'); i.src = w.icon; i.alt = ''; n.firstChild.replaceChildren(i); }
+      if (w.icon && n.src !== w.icon) { n.src = w.icon; n.px = 0; }
       n.item = w; n.setAttribute('aria-label', w.name); n.classList.toggle('run', !!(w.wins && w.wins.length)); n.classList.toggle('act', !!(w.wins && w.wins.some(x => x.active)));
     }
     if ((at ? at.nextSibling : dock.firstChild) !== n) dock.insertBefore(n, at ? at.nextSibling : dock.firstChild); at = n;
   }
   if (at ? at.nextSibling !== st : dock.firstChild !== st) dock.append(st);
-  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); dock.style.zoom = scale;
+  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); scale = Math.floor(SIZE * scale * devicePixelRatio) / (SIZE * devicePixelRatio); dock.style.zoom = scale;
+  crisp();
   if (shown && !REDUCED) for (const [k, n] of nodes) { const d = (old.get(k) ?? n.offsetLeft) - n.offsetLeft; if (Math.abs(d) > 2 && Math.abs(d) < 400) n.animate({ transform: [`translateX(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' }); }
   hit();
 }
 dp.on('dock', l => { items = l; render(); });
 
+// Dururken ve büyümüşken ayrı ayrı, ekran pikseline tam oturan iki resim
+function crisp() { const px = Math.round(SIZE * scale * devicePixelRatio); for (const n of nodes.values()) if (n.src && n.px !== px) { n.px = px; const lo = el('img', 'lo'), hi = el('img', 'hi'); sharp(lo, n.src, SIZE * scale); sharp(hi, n.src, SIZE * scale * (1 + GROW)); n.firstChild.replaceChildren(lo, hi); } }
+
 // ---------- Büyüme: imlece yakın simgeler yumuşakça yükselir ----------
 function tick(t) {
   const dt = Math.max(.001, Math.min(.032, (t - last) / 1000)); last = t; let busy = false; const active = over && !drag && !menuOpen && !REDUCED;
   const rest = [...nodes.values()].map(n => { const r = n.getBoundingClientRect(); return r.left + r.width / 2; });
-  [...nodes.values()].forEach((n, i) => { const d = Math.abs(mx - rest[i]) / scale; n.grow.to = active && d < REACH ? (Math.cos(d / REACH * Math.PI) + 1) / 2 * GROW : 0; busy = n.grow.step(dt) || busy; const g = n.grow.v; n.style.width = CELL + SIZE * g + 'px'; if (!n.hop) n.firstChild.style.transform = `scale(${1 + g})`; });
+  [...nodes.values()].forEach((n, i) => { const d = Math.abs(mx - rest[i]) / scale; n.grow.to = active && d < REACH ? (Math.cos(d / REACH * Math.PI) + 1) / 2 * GROW : 0; busy = n.grow.step(dt) || busy; const g = n.grow.v; n.style.width = CELL + SIZE * g + 'px'; n.classList.toggle('big', g > .004 || !!n.hop); if (!n.hop) n.firstChild.style.transform = g ? `scale(${1 + g})` : ''; });
   if (tipFor) placeTip(); raf = busy || active ? requestAnimationFrame(tick) : 0;
 }
 function wake() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } }
@@ -71,7 +75,7 @@ function tap(n) {
   if (!a.wins.length) { bounce(n); return dp.send('dock-act', 'launch', a.id); } if (a.wins.length > 1 && !a.wins.every(w => w.min)) return openMenu(n, true);
   const w = a.wins[0]; dp.send('dock-act', w.active && !w.min ? 'min' : 'focus', w.h);
 }
-function bounce(n) { if (REDUCED || n.hop) return; n.hop = true; const g = 1 + n.grow.v; n.firstChild.animate([0, -24, 0, -15, 0, -6, 0].map((y, i) => ({ transform: `translateY(${y}px) scale(${g})`, easing: i % 2 ? 'cubic-bezier(.5,0,.9,.6)' : 'cubic-bezier(.1,.5,.4,1)' })), { duration: 1250 }).onfinish = () => { n.hop = false; wake(); }; }
+function bounce(n) { if (REDUCED || n.hop) return; n.hop = true; n.classList.add('big'); const g = 1 + n.grow.v; n.firstChild.animate([0, -24, 0, -15, 0, -6, 0].map((y, i) => ({ transform: `translateY(${y}px) scale(${g})`, easing: i % 2 ? 'cubic-bezier(.5,0,.9,.6)' : 'cubic-bezier(.1,.5,.4,1)' })), { duration: 1250 }).onfinish = () => { n.hop = false; wake(); }; }
 
 // ---------- Menü ----------
 let menuT; const line = (t, fn, red) => { const b = el('button', red ? 'red' : '', el('span', '', t)); b.onclick = () => { closeMenu(); fn(); }; return b; };

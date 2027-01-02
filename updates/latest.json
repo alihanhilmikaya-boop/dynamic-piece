@@ -1,8 +1,8 @@
 {
-  "version": "0.11.1",
-  "file": "app-0.11.1.json.gz",
-  "size": 195765,
-  "sha256": "059c6f926d093f7156ae0439644f3617abe1e3df6796578b25feb439af0fbe99",
-  "notes": "Dock alt kenarda hemen gelir",
+  "version": "0.11.2",
+  "file": "app-0.11.2.json.gz",
+  "size": 198186,
+  "sha256": "c7a9f94f5337dcd5fb9d42c017732e69160dddbe0e4fd02b4f6792311088b8ed",
+  "notes": "Daha keskin simgeler",
   "minEngine": 45
 }

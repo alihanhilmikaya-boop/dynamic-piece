@@ -588,6 +588,13 @@ public static class DPNative
                 if (px[(y * w + x) * 4 + 3] > 24)
                 { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); y0 = Math.Min(y0, y); y1 = Math.Max(y1, y); }
         if (x1 < 0) return img;
+        // Windows renkleri saydamlikla carpilmis verir; duz renge cevrilmezse yumusak kenarlar koyu ve kirli gorunur
+        bool mul = true; for (int i = 0; i < px.Length && mul; i += 4) { byte a = px[i + 3]; if (px[i] > a || px[i + 1] > a || px[i + 2] > a) mul = false; }
+        if (mul)
+        {
+            for (int i = 0; i < px.Length; i += 4) { int a = px[i + 3]; if (a > 0 && a < 255) for (int k = 0; k < 3; k++) px[i + k] = (byte)Math.Min(255, (px[i + k] * 255 + a / 2) / a); }
+            return new CroppedBitmap(BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4), new Int32Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
+        }
         return new CroppedBitmap(img, new Int32Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1));
     }
 
@@ -925,7 +932,7 @@ try {
                 switch ($a[0]) {
                     'icon' {
                         $png = $null
-                        try { $png = [DPNative]::Icon($a[2], 192) } catch { Send 'log' ("simge: " + $a[2] + " " + $_) }
+                        try { $png = [DPNative]::Icon($a[2], 256) } catch { Send 'log' ("simge: " + $a[2] + " " + $_) }
                         Send 'icon' $png $a[1]
                     }
                     'bin' { $nextBin = 0 }
