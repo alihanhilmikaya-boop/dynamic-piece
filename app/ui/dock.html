@@ -1,6 +1,6 @@
 <!doctype html><html lang="tr"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:">
-<title>Dynamic Piece Dock</title><style>
+<title>Dynamic Bar</title><style>
 :root{--out:cubic-bezier(.22,1,.36,1)}*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-drag:none}
 html,body{height:100%;overflow:hidden;background:transparent;color:#fff;cursor:default;font:400 13px/1.35 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 #dock{position:fixed;left:50%;bottom:10px;height:70px;display:flex;align-items:flex-end;padding:0 9px 10px;border-radius:23px;transform:translate(round(-50%,1px),110px);visibility:hidden;transition:transform .42s cubic-bezier(.5,0,.75,.3),visibility 0s .42s}
@@ -37,4 +37,4 @@ html,body{height:100%;overflow:hidden;background:transparent;color:#fff;cursor:d
 .cal header{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 10px 8px}.cal header b{font-size:15px;font-weight:600}.cal header div{display:flex;gap:2px}.cal header button{width:32px;height:32px;border-radius:16px!important;display:grid;place-items:center}.cal header button:hover{background:rgba(255,255,255,.1)!important}
 .days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-variant-numeric:tabular-nums}.days i{font-style:normal;font-size:11.500px;color:rgba(255,255,255,.45);height:26px}.days span{position:relative;height:40px;display:grid;place-items:center;border-radius:20px;font-size:14px}.days .out{color:rgba(255,255,255,.26)}.days .off{color:#ff6961}.days .now{background:#0a84ff;color:#fff;font-weight:600;width:36px;height:36px;margin:2px auto;border-radius:18px}.days .sp::after{content:"";position:absolute;bottom:4px;width:4px;height:4px;border-radius:2px;background:currentColor;opacity:.8}
 .evs{margin-top:10px;padding:4px 0}.evs p{display:flex;justify-content:space-between;gap:14px;padding:7px 14px;font-size:13px}.evs p span:last-child{flex:none;color:rgba(255,255,255,.55)}
-</style></head><body><div id="dock" role="toolbar" aria-label="Dock"></div><div id="panel" role="dialog" aria-label="Denetim paneli"></div><div id="tip"></div><div id="menu" role="menu"></div><script src="spring.js"></script><script src="days.js"></script><script src="dock.js"></script><script src="panel.js"></script></body></html>
+</style></head><body><div id="dock" role="toolbar" aria-label="Dynamic Bar"></div><div id="panel" role="dialog" aria-label="Denetim paneli"></div><div id="tip"></div><div id="menu" role="menu"></div><script src="spring.js"></script><script src="days.js"></script><script src="dock.js"></script><script src="panel.js"></script></body></html>

@@ -196,7 +196,7 @@ function itemMenu(p, n, e) {
     { t: 'Yeniden adlandır', g: 'name', k: 'F2', do: () => rename(p) },
     { t: 'Kopyala', g: 'copy', k: 'Ctrl C', do: act('copy', a.name + ' kopyalandı') },
     card ? { t: a.desk ? 'Listeye geri koy' : 'Tahtadan kaldır', g: 'back', do: () => unpin(p) } : n.classList.contains('fitem') ? { t: 'Klasörden çıkar', g: 'back', do: () => takeOut(a, null) } : { t: 'Tahtaya koy', g: 'pin', do: () => pinNew(p) },
-    a.exe && { t: 'Dock’a sabitle', g: 'pin', do: act('dock', a.name + ' Dock’ta') },
+    a.exe && { t: 'Dynamic Bar’a sabitle', g: 'pin', do: act('dock', a.name + ' Dynamic Bar’da') },
     { t: 'Rafa koy', g: 'shelf', do: act('shelf', a.name + ' rafta') }, null,
     { t: 'Özellikler', g: 'info', do: act('props') },
     { t: 'Sil', g: 'del', k: 'Del', red: true, do: () => remove(p) }

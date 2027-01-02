@@ -86,7 +86,7 @@ function pick(i, still) { if (!rows.length) { right.textContent = ''; return; } 
 function actions(a) {
   if (a.settings || a.web) return [[a.web ? 'Ara' : 'Aç', () => run(a)]]; const app = !a.file || /\.(lnk|exe)$/i.test(a.name), local = a.lnk || !a.id.startsWith('shell:'), pinned = data.pins.some(p => p.id === a.id), act = (k, v) => dp.invoke('start-act', k, a.id, v);
   return [['Aç', () => run(a)], ...(app && !a.dir ? [['Yönetici olarak çalıştır', () => act('runas')]] : []), ...(local ? [[a.dir ? 'Klasörün konumunu aç' : 'Dosya konumunu aç', () => act('reveal')]] : []),
-    [pinned ? 'Başlat’tan kaldır' : 'Başlat’a sabitle', async () => { const l = await act('pin', !pinned); if (Array.isArray(l)) { data.pins = l; if (searching) { shown = null; detail(a); } else { const t = left.scrollTop; paintHome(); left.scrollTop = t; } } }], ['Dock’a ekle', () => act('dock')], ...(!a.file && data.apps.some(x => x.id === a.id) ? [['Kaldır', () => dp.send('start-go', 'settings', 'ms-settings:appsfeatures')]] : [])];
+    [pinned ? 'Başlat’tan kaldır' : 'Başlat’a sabitle', async () => { const l = await act('pin', !pinned); if (Array.isArray(l)) { data.pins = l; if (searching) { shown = null; detail(a); } else { const t = left.scrollTop; paintHome(); left.scrollTop = t; } } }], ['Dynamic Bar’a ekle', () => act('dock')], ...(!a.file && data.apps.some(x => x.id === a.id) ? [['Kaldır', () => dp.send('start-go', 'settings', 'ms-settings:appsfeatures')]] : [])];
 }
 function detail(a) {
   if (shown === a && right.firstChild) return; const same = shown && shown.id === a.id; shown = a; right.textContent = ''; const info = a.file ? a.where : a.web ? 'Tarayıcında Google ile arar' : a.settings ? 'Windows Ayarları’nda açılır' : a.folder || '';
