@@ -1,8 +1,8 @@
 {
-  "version": "0.11.0",
-  "file": "app-0.11.0.json.gz",
-  "size": 195619,
-  "sha256": "a7343a5351cd70f65466c98d7c504ed621a5384f3d4740c4cbf47cea303979a2",
-  "notes": "Yeni Başlat ve arama, Dock denetim paneli",
+  "version": "0.11.1",
+  "file": "app-0.11.1.json.gz",
+  "size": 195765,
+  "sha256": "059c6f926d093f7156ae0439644f3617abe1e3df6796578b25feb439af0fbe99",
+  "notes": "Dock alt kenarda hemen gelir",
   "minEngine": 45
 }

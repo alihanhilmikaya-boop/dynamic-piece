@@ -105,14 +105,14 @@ function start() {
   startDock(); makeStart();
   watchShots();
   if (store.shot) retireShot(false);
-  (function loop() { trackCursor(); setTimeout(loop, quitting || island.isDestroyed() || !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
+  (function loop() { trackCursor(); setTimeout(loop, quitting || island.isDestroyed() || low ? 16 : !island.isVisible() ? 400 : far ? 70 : 33); })(); // imleç uzaktayken seyrek bak
   // Her zaman üstte kalma özelliğini başka pencereler bozabiliyor
   setInterval(() => { if (island.isVisible() && !overlayOpen) island.setAlwaysOnTop(true, 'screen-saver'); }, 5000);
 }
 
 // İmleci buradan izliyoruz: şeklin dışındaki her tıklama alttaki pencereye geçer,
 // dosya sürüklerken de çalışır.
-let far = false, dragging = false;
+let far = false, low = false, dragging = false;
 function trackCursor() {
   if (quitting || island.isDestroyed()) return;
   trackDock();
@@ -179,7 +179,7 @@ ipcMain.on('fps-grant', () => tell('fpsgrant'));
 
 // ---------- Dock ----------
 const DW = 1400, DH = 680;
-let dockWin = null, dockReady = false, dockHit = { x: 0, y: 0, w: 0, h: 0 }, dockOver = false, dockShown = false, dockEdge = 0, dockAway = 0, windows = null, peeking = null, shellUi = false, panelOpen = false;
+let dockWin = null, dockReady = false, dockHit = { x: 0, y: 0, w: 0, h: 0 }, dockOver = false, dockShown = false, dockNear = false, dockAway = 0, windows = null, peeking = null, shellUi = false, panelOpen = false;
 function startDock() {
   if (!store.settings.dock || dockWin || game) return;
   dockWin = makeWindow({ width: DW, height: DH, focusable: false }, 'dock.html'); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.setIgnoreMouseEvents(true); placeDock();
@@ -203,15 +203,17 @@ function syncTaskbar() {
 }
 function showDock() {
   if (!dockWin || !dockReady) return; const busy = foreground === 'full' || overlayOpen || !!peeking;
-  const on = !busy && (startOpen || panelOpen || !store.settings.autoHide || foreground === 'desktop' || dockOver || dockEdge > 5);
-  if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) dockWin.moveTop(); }
+  const on = !busy && (startOpen || panelOpen || !store.settings.autoHide || foreground === 'desktop' || dockOver || dockNear);
+  if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) { if (!dockWin.isVisible()) dockWin.showInactive(); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.moveTop(); } }
 }
 function trackDock() {
-  if (!dockWin || !dockReady || foreground === 'full') return; const p = screen.getCursorScreenPoint(), b = dockWin.getBounds(), x = p.x - b.x, y = p.y - b.y;
+  if (!dockWin || !dockReady || foreground === 'full') { low = false; return; } const p = screen.getCursorScreenPoint(), b = dockWin.getBounds(), d = screen.getPrimaryDisplay().bounds, end = d.y + d.height, here = p.x >= d.x && p.x < d.x + d.width && p.y < end + 4, x = p.x - b.x, y = p.y - b.y;
   const now = dockShown && (inRect({ ...dockHit, h: DH }, x, y) || (dockHit2 && inRect(dockHit2, x, y))) && !(startOpen && startHas(p));
-  if (y >= DH - 2 && Math.abs(x - b.width / 2) < 420) dockEdge++; else if (!now) dockEdge = 0; // alt kenarda kısa bir bekleyiş Dock'u çağırır
+  low = here && p.y > end - d.height * .3; // alta yaklaşınca sık bak: hızlı hareket kaçmasın
+  // Alt kenarın neresine değerse değsin Dock hemen gelir; fare alt şeritte kaldıkça durur
+  const near = here && (p.y >= end - 4 || (dockNear && p.y >= end - 100)); if (near) dockAway = Date.now(); dockNear = near;
   if (now !== dockOver) { dockOver = now; dockWin.setIgnoreMouseEvents(!now); dockWin.webContents.send('dock-hover', now); dockAway = Date.now(); }
-  if (!now && dockShown && Date.now() - dockAway < 380) return; showDock();
+  if (!now && dockShown && !near && Date.now() - dockAway < 450) return; showDock();
 }
 ipcMain.on('dock-ready', () => { dockReady = true; dockWin.webContents.send('volume', volume); sendDock(); syncTaskbar(); showDock(); });
 const isRect = r => r && Number.isFinite(r.x + r.y + r.w + r.h), inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
