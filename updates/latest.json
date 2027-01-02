@@ -1,8 +1,8 @@
 {
-  "version": "0.10.2",
-  "file": "app-0.10.2.json.gz",
-  "size": 154790,
-  "sha256": "7978c8b357dfa6b117ffb21dacea778eb0008497e9a630c244ba85a84dd51d59",
-  "notes": "Fortnite ve oyun algılama",
+  "version": "0.11.0",
+  "file": "app-0.11.0.json.gz",
+  "size": 195619,
+  "sha256": "a7343a5351cd70f65466c98d7c504ed621a5384f3d4740c4cbf47cea303979a2",
+  "notes": "Yeni Başlat ve arama, Dock denetim paneli",
   "minEngine": 45
 }

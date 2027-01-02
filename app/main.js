@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const updater = require('./updater');
 const files = require('./files');
 const dockTool = require('./dock');
+const startTool = require('./start');
 
 const WIN = process.platform === 'win32';
 const W = 860, H = 380; // çentiğin penceresi; görünen şekil bunun içinde
@@ -24,7 +25,7 @@ let nextId = 1;
 
 // ---------- Kayıt ----------
 const dataDir = () => app.getPath('userData');
-const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true }, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '' };
+const store = { settings: { hideIcons: true, autoHide: true, timerInApps: true, messages: true, hideMessage: false, dock: true, hideTaskbar: true, gameMode: true, fps: true, winKey: true }, startPins: null, shelf: [], clips: [], board: [], timer: null, shot: null, days: {}, dock: null, power: '' };
 
 function log(...a) {
   try { fs.appendFileSync(path.join(dataDir(), 'log.txt'), new Date().toISOString() + ' ' + a.join(' ') + '\n'); } catch {}
@@ -41,6 +42,7 @@ function load() {
     if (Array.isArray(d.clips)) store.clips = d.clips;
     if (d.days && typeof d.days === 'object') for (const [k, v] of Object.entries(d.days)) if (/^\d{1,2}-\d{1,2}$/.test(k) && typeof v === 'string') store.days[k] = v.slice(0, 60);
     if (Array.isArray(d.dock)) store.dock = d.dock.filter(x => x && typeof x.path === 'string' && typeof x.name === 'string');
+    if (Array.isArray(d.startPins)) store.startPins = d.startPins.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string');
     if (typeof d.power === 'string') store.power = d.power;
     if (d.timer && Number.isFinite(d.timer.dur)) store.timer = d.timer;
     if (d.shot && typeof d.shot.path === 'string') store.shot = d.shot;
@@ -98,7 +100,9 @@ function start() {
   readApps();
   watchDesktops();
   if (!store.dock) { store.dock = dockTool.seed(appItems); save(); }
-  startDock();
+  if (!store.startPins) { store.startPins = startTool.seed(store.dock, appItems); save(); }
+  startTool.init({ log, inGame: () => !!game, changed: () => { if (startOpen) sendStart(); }, found: (id, l, done) => { if (startOpen) startWin.webContents.send('found', id, l.map(withIcon), done); }, system: d => { if (dockWin) dockWin.webContents.send('system', d); } });
+  startDock(); makeStart();
   watchShots();
   if (store.shot) retireShot(false);
   (function loop() { trackCursor(); setTimeout(loop, quitting || island.isDestroyed() || !island.isVisible() ? 400 : far ? 110 : 33); })(); // imleç uzaktayken seyrek bak
@@ -153,7 +157,7 @@ function applyForeground(state) {
   foreground = state;
   if (state === 'full' && !overlayOpen) { if (!(game && panelOn)) island.hide(); inside = false; applyMouse(); setKeys(false); island.webContents.send('hover', false); }
   else if (!island.isVisible()) { island.showInactive(); island.setAlwaysOnTop(true, 'screen-saver'); }
-  island.webContents.send('foreground', state); showDock(); syncPanel();
+  if (state === 'full') closeStart(); syncWinKey(); island.webContents.send('foreground', state); showDock(); syncPanel();
 }
 
 // ---------- Oyun modu ----------
@@ -161,8 +165,8 @@ let keyLogged = false, cursorSeen = true, game = null, panelOn = false, panelSho
 function gameChanged(g) {
   const was = game; game = g || null;
   if (game && !was) {
-    panelOn = false; stopDock(); // Dock'un işlemi oyun boyunca tamamen kapanır
-  } else if (!game && was) { panelOn = false; cursorSeen = true; applyMouse(); startDock(); }
+    panelOn = false; stopDock(); closeStart(); startTool.sleep(); syncWinKey(); // Dock'un işlemi oyun boyunca tamamen kapanır
+  } else if (!game && was) { panelOn = false; cursorSeen = true; applyMouse(); startDock(); syncWinKey(); }
   syncPanel();
 }
 function syncPanel() {
@@ -174,8 +178,8 @@ function syncPanel() {
 ipcMain.on('fps-grant', () => tell('fpsgrant'));
 
 // ---------- Dock ----------
-const DW = 1400, DH = 420;
-let dockWin = null, dockReady = false, dockHit = { x: 0, y: 0, w: 0, h: 0 }, dockOver = false, dockShown = false, dockEdge = 0, dockAway = 0, windows = null, peekUntil = 0;
+const DW = 1400, DH = 680;
+let dockWin = null, dockReady = false, dockHit = { x: 0, y: 0, w: 0, h: 0 }, dockOver = false, dockShown = false, dockEdge = 0, dockAway = 0, windows = null, peeking = null, shellUi = false, panelOpen = false;
 function startDock() {
   if (!store.settings.dock || dockWin || game) return;
   dockWin = makeWindow({ width: DW, height: DH, focusable: false }, 'dock.html'); dockWin.setAlwaysOnTop(true, 'pop-up-menu'); dockWin.setIgnoreMouseEvents(true); placeDock();
@@ -184,7 +188,7 @@ function startDock() {
   tell('dock', '1'); for (const p of store.dock) wantIcon(p.path);
 }
 function stopDock() {
-  if (!dockWin) return; tell('dock', '0'); const w = dockWin; dockWin = null; dockReady = dockShown = dockOver = false; windows = null; syncTaskbar(); w.destroy();
+  if (!dockWin) return; tell('dock', '0'); const w = dockWin; dockWin = null; dockReady = dockShown = dockOver = false; if (panelOpen) { panelOpen = false; tell('presses', '0'); wantMixer('dock', false); } endPeek(); windows = null; syncTaskbar(); w.destroy();
 }
 function placeDock() { if (!dockWin) return; const b = screen.getPrimaryDisplay().bounds, w = Math.min(DW, b.width); dockWin.setBounds({ x: Math.round(b.x + (b.width - w) / 2), y: b.y + b.height - DH, width: w, height: DH }); }
 function sendDock() {
@@ -194,37 +198,99 @@ function sendDock() {
 // Windows çubuğu ancak Dock gerçekten çalışıyorken gizlenir; Dock kapanır ya da bozulursa hemen geri gelir
 let barNow = true;
 function syncTaskbar() {
-  const show = !((game && store.settings.dock || dockWin && dockReady && windows) && store.settings.hideTaskbar && Date.now() > peekUntil);
+  const show = !((game && store.settings.dock || dockWin && dockReady && windows) && store.settings.hideTaskbar && !peeking);
   if (show !== barNow) { barNow = show; tell('taskbar', show ? '1' : '0'); }
 }
 function showDock() {
-  if (!dockWin || !dockReady) return; const busy = foreground === 'full' || overlayOpen || Date.now() < peekUntil;
-  const on = !busy && (!store.settings.autoHide || foreground === 'desktop' || dockOver || dockEdge > 5);
+  if (!dockWin || !dockReady) return; const busy = foreground === 'full' || overlayOpen || !!peeking;
+  const on = !busy && (startOpen || panelOpen || !store.settings.autoHide || foreground === 'desktop' || dockOver || dockEdge > 5);
   if (on !== dockShown) { dockShown = on; dockWin.webContents.send('dock-show', on); if (on) dockWin.moveTop(); }
 }
 function trackDock() {
   if (!dockWin || !dockReady || foreground === 'full') return; const p = screen.getCursorScreenPoint(), b = dockWin.getBounds(), x = p.x - b.x, y = p.y - b.y;
-  const now = dockShown && x >= dockHit.x && x <= dockHit.x + dockHit.w && y >= dockHit.y && y <= DH;
+  const now = dockShown && (inRect({ ...dockHit, h: DH }, x, y) || (dockHit2 && inRect(dockHit2, x, y))) && !(startOpen && startHas(p));
   if (y >= DH - 2 && Math.abs(x - b.width / 2) < 420) dockEdge++; else if (!now) dockEdge = 0; // alt kenarda kısa bir bekleyiş Dock'u çağırır
   if (now !== dockOver) { dockOver = now; dockWin.setIgnoreMouseEvents(!now); dockWin.webContents.send('dock-hover', now); dockAway = Date.now(); }
   if (!now && dockShown && Date.now() - dockAway < 380) return; showDock();
 }
-ipcMain.on('dock-ready', () => { dockReady = true; sendDock(); syncTaskbar(); showDock(); });
-ipcMain.on('dock-hit', (_, r) => { if (r && Number.isFinite(r.x + r.y + r.w + r.h)) dockHit = r; });
+ipcMain.on('dock-ready', () => { dockReady = true; dockWin.webContents.send('volume', volume); sendDock(); syncTaskbar(); showDock(); });
+const isRect = r => r && Number.isFinite(r.x + r.y + r.w + r.h), inRect = (r, x, y) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+let dockHit2 = null;
+ipcMain.on('dock-hit', (_, r, more) => { if (isRect(r)) dockHit = r; dockHit2 = isRect(more) ? more : null; });
 const dockHas = id => store.dock.some(p => p.path === id) || (windows || []).some(w => id === (w.app ? 'shell:AppsFolder\\' + w.app : w.path));
-ipcMain.on('dock-act', (_, act, v) => {
+const SETTINGS = /^ms-(settings|availablenetworks):[a-z0-9-]*$/;
+// Windows çubuğunu ve simge tepsisini geçici olarak göster; onunla iş bitince Dock hemen döner
+function peekTaskbar() {
+  if (peeking) return; const began = Date.now(); let away = 0;
+  peeking = setInterval(() => {
+    const b = screen.getPrimaryDisplay().bounds, low = screen.getCursorScreenPoint().y > b.y + b.height - 72; away = low || shellUi ? 0 : away + 1;
+    if ((away > 4 && Date.now() - began > 2500) || Date.now() - began > 180000) endPeek();
+  }, 250); syncTaskbar(); showDock();
+}
+function endPeek() { if (!peeking) return; clearInterval(peeking); peeking = null; syncTaskbar(); showDock(); }
+ipcMain.on('dock-act', (_, act, v, arg) => {
   if (act === 'launch' && typeof v === 'string' && dockHas(v)) { const r = dockTool.launch(v); if (r && r.then) r.then(e => { if (e) log('dock launch', e); }); }
   else if (['focus', 'min', 'close'].includes(act) && (windows || []).some(w => w.h === v)) tell('w' + act, v);
-  else if (act === 'taskbar') { // Windows çubuğunu kısa süre göster; fare alttan uzaklaşınca geri sakla
-    peekUntil = Date.now() + 60000; syncTaskbar(); showDock(); let away = 0;
-    const t = setInterval(() => { const b = screen.getPrimaryDisplay().bounds, low = screen.getCursorScreenPoint().y > b.y + b.height * .45; away = low ? 0 : away + 1; if (away > 6 || Date.now() > peekUntil) { clearInterval(t); peekUntil = 0; syncTaskbar(); showDock(); } }, 500);
-  }
+  else if (act === 'taskbar') peekTaskbar();
+  else if (act === 'start') toggleStart();
+  else if (act === 'tools') startTool.wake(); // fare Dock'a gelince araçları ısıt: panel beklemeden dolsun
+  else if (act === 'panel') { if (panelOpen === !!v) return; panelOpen = !!v; tell('presses', v ? '1' : '0'); if (v) { closeStart(); startTool.ask('system'); dockWin.webContents.send('volume', volume); dockWin.webContents.send('days', store.days); } else wantMixer('dock', false); showDock(); }
+  else if (act === 'mixer') wantMixer('dock', !!v);
+  else if (act === 'system') startTool.ask('system');
+  else if (act === 'radio' && ['WiFi', 'Bluetooth'].includes(v)) startTool.ask('radio', v, arg ? '1' : '0');
+  else if (act === 'bright' && Number.isFinite(v)) startTool.ask('bright', Math.round(v));
+  else if (act === 'output' && typeof v === 'string') startTool.ask('output', v);
+  else if (act === 'hot' && ['tasks', 'desk', 'notif', 'lang', 'snip'].includes(v)) setTimeout(() => tell('hot', v), 180); // önce panel kapansın
+  else if (act === 'open' && SETTINGS.test(v)) shell.openExternal(v).catch(e => log('ayar', e.message));
 });
 ipcMain.on('dock-pin', (_, id, on, name) => {
   if (typeof id !== 'string' || (on && !dockHas(id))) return;
   store.dock = on ? [...store.dock.filter(p => p.path !== id), { path: id, name: String(name || dockTool.title(id)).slice(0, 80) }] : store.dock.filter(p => p.path !== id); save(); sendDock();
 });
 ipcMain.on('dock-order', (_, ids) => { if (!Array.isArray(ids)) return; store.dock.sort((a, b) => ids.indexOf(a.path) - ids.indexOf(b.path)); save(); sendDock(); });
+
+// ---------- Başlat ve arama ----------
+const SW = 800, SH = 640;
+let startWin = null, startOpen = false, startClosed = 0;
+function makeStart() {
+  startWin = makeWindow({ width: SW, height: SH }, 'start.html'); startWin.setAlwaysOnTop(true, 'pop-up-menu');
+  startWin.on('blur', () => setTimeout(() => { if (startOpen && !startWin.isDestroyed() && !startWin.isFocused()) closeStart(); }, 60)); syncWinKey();
+}
+let keyOn = false;
+function syncWinKey() { const on = store.settings.winKey && !game && foreground !== 'full'; if (on !== keyOn) { keyOn = on; tell('winkey', on ? '1' : '0'); } }
+function startHas(p) { const b = startWin.getBounds(); return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height; }
+const withIcon = a => ({ ...a, icon: iconCache.get(a.id) || null });
+function sendStart(fresh) { const h = startTool.home(store); startWin.webContents.send('home', { ...h, apps: h.apps.map(withIcon), pins: h.pins.map(withIcon), recents: h.recents.map(withIcon) }, !!fresh); }
+function toggleStart() { if (startOpen) closeStart(); else if (Date.now() - startClosed > 250) openStart(); }
+function openStart() {
+  if (!startWin || game || foreground === 'full') return; if (overlayOpen) closeOverlay(); endPeek();
+  const d = screen.getPrimaryDisplay().bounds, w = Math.min(SW, d.width - 24), h = Math.min(SH, d.height - 120); startWin.setBounds({ x: Math.round(d.x + (d.width - w) / 2), y: d.y + d.height - h - (dockWin ? 92 : 56), width: w, height: h });
+  startOpen = true; if (dockWin) dockWin.webContents.send('panel-close'); sendStart(true); startWin.show(); startWin.focus(); startWin.moveTop(); startTool.refresh(); startTool.wake(); showDock();
+  // Windows odağı vermezse yardımcı alır: yazmaya hemen başlanabilsin
+  setTimeout(() => { if (startOpen && !startWin.isFocused() && WIN) tell('wfocus', startWin.getNativeWindowHandle().readBigUInt64LE(0).toString()); }, 50);
+}
+function closeStart() { if (!startOpen) return; startOpen = false; startClosed = Date.now(); startWin.webContents.send('close'); startTool.find(''); showDock(); }
+ipcMain.on('start-hidden', () => { if (!startOpen) startWin.hide(); });
+ipcMain.on('start-close', () => closeStart());
+ipcMain.on('start-icon', (_, id) => { if (typeof id === 'string' && startTool.get(id)) { if (iconCache.has(id)) startWin.webContents.send('icon', id, iconCache.get(id)); else wantIcon(id); } });
+ipcMain.handle('start-find', (_, q) => startTool.find(q));
+const startPath = a => a.lnk || (a.id.startsWith(startTool.SHELL) ? '' : a.id);
+ipcMain.handle('start-act', (_, act, id, arg) => {
+  const a = startTool.get(id); if (!a) return false; const p = startPath(a);
+  if (act === 'open') { closeStart(); const r = a.lnk ? shell.openPath(a.lnk) : dockTool.launch(id); if (r && r.then) r.then(e => { if (e) { log('baslat', e); if (a.lnk) dockTool.launch(id); } }); }
+  else if (act === 'runas') { closeStart(); tell('runas', p || id); }
+  else if (act === 'reveal' && p) { let t = p; if (/\.lnk$/i.test(p)) try { const x = shell.readShortcutLink(p).target; if (x && fs.existsSync(x)) t = x; } catch {} closeStart(); shell.showItemInFolder(t); }
+  else if (act === 'pin') { store.startPins = store.startPins.filter(x => x.id !== id); if (arg) store.startPins.push({ id, name: a.name }); save(); return store.startPins; }
+  else if (act === 'dock') { const key = p || id; if (!store.dock.some(d => d.path === key)) { store.dock.push({ path: key, name: a.file ? dockTool.title(key) : a.name }); save(); sendDock(); } }
+  else return false; return true;
+});
+ipcMain.on('start-order', (_, ids) => { if (Array.isArray(ids)) { store.startPins.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); save(); } });
+ipcMain.on('start-go', (_, act, v) => {
+  if (['off', 'restart', 'sleep', 'logout', 'lock'].includes(act)) { closeStart(); save(); setTimeout(() => startTool.power(act, tell), 320); }
+  else if (act === 'folder' && ['documents', 'downloads', 'pictures'].includes(v)) { closeStart(); shell.openPath(app.getPath(v)); }
+  else if (act === 'settings' && SETTINGS.test(v)) { closeStart(); shell.openExternal(v).catch(e => log('ayar', e.message)); }
+  else if (act === 'web' && typeof v === 'string') { closeStart(); shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(v.slice(0, 300))); }
+});
 
 // ---------- Windows yardımcısı (müzik, simgeler, masaüstü) ----------
 let helperRestarts = 0;
@@ -250,7 +316,7 @@ function startHelper() {
   helper.on('error', e => log('helper spawn', e.message));
   helper.on('exit', code => {
     helper = null;
-    barNow = true; windows = null; if (game) gameChanged(null);
+    barNow = true; keyOn = false; shellUi = false; windows = null; if (game) gameChanged(null);
     if (quitting) return;
     log('helper exit', code);
     iconWaiting.clear();
@@ -261,6 +327,7 @@ function startHelper() {
   if (store.power) { tell('powerback', store.power); store.power = ''; save(); } // oyun sırasında yarım kaldıysak güç planını geri ver
   if (store.settings.gameMode) tell('gamemode', '1');
   if (dockWin) { tell('dock', '1'); for (const p of store.dock) wantIcon(p.path); }
+  if (startWin) syncWinKey();
   if (store.settings.messages) tell('notif', '1');
   for (const s of store.shelf) wantIcon(s.path);
   for (const a of [...appItems, ...store.board]) wantIcon(a.path);
@@ -280,7 +347,7 @@ function onHelper(m) {
   else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
   else if (m.type === 'shot') setTimeout(clipShot, 350);
-  else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); }
+  else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); if (dockWin) dockWin.webContents.send('volume', volume); }
   else if (m.type === 'game') gameChanged(m.data);
   else if (m.type === 'rctrl') { if (!keyLogged) { keyLogged = true; log('sag ctrl goruldu', foreground, !!game); } if (!game) return; if (m.data === 'hold') tell('toggle'); else { panelOn = !panelOn; syncPanel(); } }
   else if (m.type === 'fps' || m.type === 'ping') island.webContents.send(m.type, m.data);
@@ -293,6 +360,9 @@ function onHelper(m) {
   else if (['notif-gone', 'notif-call', 'notif-did'].includes(m.type)) island.webContents.send(m.type, m.data);
   else if (m.type === 'notif-state') { notifState = m.data; island.webContents.send('notif-state', notifState); }
   else if (m.type === 'mixer') { mixer = [].concat(m.data || []); for (const s of mixer) if (s.id !== 'system') wantIcon(s.id); sendMixer(); }
+  else if (m.type === 'winkey') toggleStart();
+  else if (m.type === 'shellui') shellUi = !!m.data;
+  else if (m.type === 'press') { if (panelOpen && !dockOver && dockWin) dockWin.webContents.send('panel-close'); }
   else if (m.type === 'shellop') { if (shellReply) shellReply(!!m.data); shellReply = null; }
   else if (m.type === 'restored') { if (restoreReply) restoreReply(!!m.data); restoreReply = null; }
   else if (m.type === 'clipfiles') { if (filesReply) filesReply(m.data); filesReply = null; }
@@ -300,7 +370,7 @@ function onHelper(m) {
   else if (m.type === 'icon') {
     const p = iconWaiting.get(String(m.id)); iconWaiting.delete(String(m.id));
     if (!p || !m.data) return;
-    iconCache.set(p, 'data:image/png;base64,' + m.data); if (folders.size) overlay.webContents.send('icon', p, iconCache.get(p));
+    iconCache.set(p, 'data:image/png;base64,' + m.data); if (folders.size) overlay.webContents.send('icon', p, iconCache.get(p)); if (startOpen) startWin.webContents.send('icon', p, iconCache.get(p));
     clearTimeout(iconTimer); iconTimer = setTimeout(() => { sendApps(); sendShelf(); sendDock(); if (mixer) sendMixer(); }, 60);
   }
 }
@@ -524,7 +594,7 @@ function openOverlay() {
   if (overlayOpen) return closeOverlay();
   if (Date.now() - closedAt < 400) return; // düğmeye basmak odağı alıp zaten kapattı
   readApps();
-  overlayOpen = true; showDock();
+  closeStart(); overlayOpen = true; showDock();
   if (dragging) overlay.showInactive(); else { overlay.show(); overlay.focus(); } // sürükleme sürerken odağı çalma, sürükleme kopmasın
   island.moveTop();
   const ib = island.getBounds(), ob = overlay.getBounds();
@@ -563,9 +633,11 @@ function dropOwned(p) { // yalnızca bizim kopyaladığımız dosyayı sil, kull
 
 // ---------- Ses ----------
 let volume = null, mixer = null;
-function sendMixer() { island.webContents.send('mixer', (mixer || []).map(s => ({ ...s, icon: iconCache.get(s.id) || null }))); }
+function sendMixer() { const l = (mixer || []).map(s => ({ ...s, icon: iconCache.get(s.id) || null })); island.webContents.send('mixer', l); if (panelOpen && dockWin) dockWin.webContents.send('mixer', l); }
+const mixers = new Set();
+function wantMixer(who, on) { const was = mixers.size; on ? mixers.add(who) : mixers.delete(who); if (!was === !mixers.size) return; mixer = mixers.size ? [] : null; tell('mixer', mixers.size ? '1' : '0'); }
 const volQueue = new Map(); let volT = null;
-ipcMain.on('mixer', (_, on) => { mixer = on ? [] : null; tell('mixer', on ? '1' : '0'); });
+ipcMain.on('mixer', (_, on) => wantMixer('island', !!on));
 ipcMain.on('volume', (_, id, level, mute) => { // kaydırıcı çok hızlı gelir; yalnızca son değeri ilet
   if (typeof id !== 'string' || /[\t\r\n]/.test(id)) return;
   const q = volQueue.get(id) || { level: -1, mute: -1 };
@@ -834,6 +906,7 @@ ipcMain.on('setting', (_, key, val) => {
   if (key === 'gameMode') tell('gamemode', val ? '1' : '0');
   if (key === 'dock') { if (val) startDock(); else stopDock(); }
   if (key === 'hideTaskbar') syncTaskbar();
+  if (key === 'winKey') syncWinKey();
   if (key === 'messages') { if (!val) notifState = ''; tell('notif', val ? '1' : '0'); }
   if (key === 'hideIcons') tell('desktop', val ? '0' : '1');
   sendSettings();
@@ -841,7 +914,7 @@ ipcMain.on('setting', (_, key, val) => {
 ipcMain.on('update-check', (_, manual) => updater.check(!!manual));
 ipcMain.on('update-install', () => updater.install());
 ipcMain.on('quit', () => app.quit());
-app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); if (helper) { try { helper.stdin.end(); } catch {} } }); // yardımcı kapanırken masaüstü simgelerini geri getirir
+app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); startTool.sleep(); if (helper) { try { helper.stdin.end(); } catch {} } }); // yardımcı kapanırken masaüstü simgelerini geri getirir
 app.on('window-all-closed', () => app.quit());
 process.on('uncaughtException', e => log('main', e.stack || e));
 module.exports = { onHelper };

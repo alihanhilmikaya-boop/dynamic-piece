@@ -45,9 +45,9 @@ public static class DPNative
         if (pid == (uint)ownerPid) return null;
         var name = new StringBuilder(64); GetClassName(h, name, 64);
         string c = name.ToString();
+        shellUi = Array.IndexOf(shellWindows, c) >= 0;
         if (c == "Progman" || c == "WorkerW") return "desktop";
-        if (IsIconic(h) || c == "Shell_TrayWnd" || c == "XamlExplorerHostIslandWindow"
-            || c == "Windows.UI.Core.CoreWindow" || c == "MultitaskingViewFrame" || c == "ForegroundStaging") return AnyApp(ownerPid);
+        if (IsIconic(h) || shellUi) return AnyApp(ownerPid);
         if (h != gameWin) { gameWin = h; gameIs = IsGame(NameOrPath(pid)); note = Describe(h, pid); }
         if (gameIs) return "full"; // pencereli ya da kenarliksiz da olsa oyun oyundur
         IntPtr mon = MonitorFromWindow(h, 2);
@@ -60,6 +60,66 @@ public static class DPNative
         if (covers && (!caption || !IsZoomed(h))) return "full";
         return "app";
     }
+
+    // Windows'un kendi cubugu, Baslat'i, bildirim alani ve acilir pencereleri
+    static readonly string[] shellWindows = { "Shell_TrayWnd", "XamlExplorerHostIslandWindow", "Windows.UI.Core.CoreWindow", "MultitaskingViewFrame", "ForegroundStaging", "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland", "ControlCenterWindow", "TaskListThumbnailWnd" };
+    static bool shellUi; public static bool ShellUi() { return shellUi; }
+
+    // --- Windows tusu: tek basina basilip birakilirsa DP'nin Baslat'i acilir. Win+E gibi kisayollara dokunulmaz.
+    // Kanca oyunda ve tam ekranda tamamen kaldirilir; basilan tuslar hicbir yere yazilmaz.
+    static uint keyThread; static HookProc keyProc; static bool winDown, winAlone;
+    public static void WinKey(bool on, int ownerPid)
+    {
+        if (!on) { uint id = keyThread; keyThread = 0; if (id != 0) PostThreadMessage(id, 0x0012, IntPtr.Zero, IntPtr.Zero); return; }
+        if (keyThread != 0) return;
+        owner = (uint)ownerPid; winDown = winAlone = false;
+        var ready = new System.Threading.ManualResetEvent(false);
+        var t = new System.Threading.Thread(delegate()
+        {
+            MSG m; PeekMessage(out m, IntPtr.Zero, 0, 0, 0); keyThread = GetCurrentThreadId();
+            keyProc = OnKey; IntPtr h = SetWindowsHookEx(13, keyProc, GetModuleHandle(null), 0); ready.Set();
+            while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+            if (h != IntPtr.Zero) UnhookWindowsHookEx(h);
+        });
+        t.IsBackground = true; t.Priority = System.Threading.ThreadPriority.Highest; t.Start(); ready.WaitOne(1000);
+    }
+    static bool Down(int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }
+    static IntPtr OnKey(int code, IntPtr w, IntPtr l)
+    {
+        if (code >= 0 && (Marshal.ReadInt32(l, 8) & 0x10) == 0) // yapay tuslari sayma
+        {
+            int k = Marshal.ReadInt32(l, 0), msg = w.ToInt32(); bool win = k == 0x5B || k == 0x5C, press = msg == 0x0100 || msg == 0x0104;
+            if (press && win) { if (!winDown || !Down(k)) { winDown = true; winAlone = !Down(0x10) && !Down(0x11) && !Down(0x12); } }
+            else if (press) winAlone = false;
+            else if (win && winDown)
+            {
+                winDown = false;
+                if (winAlone)
+                {
+                    // Araya bos bir tus girince Windows kendi Baslat'ini acmaz
+                    keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero); keybd_event((byte)k, 0, 3, UIntPtr.Zero);
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate { AllowSetForegroundWindow(owner); Out.WriteLine("{\"type\":\"winkey\",\"data\":true}"); });
+                    return new IntPtr(1);
+                }
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, w, l);
+    }
+    public static void Hot(string name)
+    {
+        byte[] k = name == "tasks" ? new byte[] { 0x5B, 0x09 } : name == "desk" ? new byte[] { 0x5B, 0x44 } : name == "notif" ? new byte[] { 0x5B, 0x41 } : name == "lang" ? new byte[] { 0x5B, 0x20 } : name == "snip" ? new byte[] { 0x5B, 0x10, 0x53 } : null;
+        if (k == null) return; foreach (byte b in k) keybd_event(b, 0, b == 0x5B ? 1u : 0u, UIntPtr.Zero); Array.Reverse(k); foreach (byte b in k) keybd_event(b, 0, b == 0x5B ? 3u : 2u, UIntPtr.Zero);
+    }
+    // Dock paneli acikken disariya tiklandigini haber ver
+    static volatile bool presses;
+    public static void WatchPress(bool on)
+    {
+        if (on == presses) return; presses = on; if (!on) return;
+        var t = new System.Threading.Thread(delegate() { bool was = true; while (presses) { bool now = Buttons(); if (now && !was) Out.WriteLine("{\"type\":\"press\",\"data\":true}"); was = now; System.Threading.Thread.Sleep(25); } });
+        t.IsBackground = true; t.Start();
+    }
+    public static void Lock() { LockWorkStation(); }
+    public static void Sleep() { var t = new System.Threading.Thread(delegate() { SetSuspendState(false, false, false); }); t.IsBackground = true; t.Start(); }
 
     static IntPtr gameWin; static bool gameIs; static string note = "";
     // Hile korumasi yolu gizlerse islem listesindeki ad kullanilir
@@ -580,6 +640,9 @@ public static class DPNative
     }
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISimpleAudioVolume { void SetMasterVolume(float f, ref Guid c); void GetMasterVolume(out float f); void SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid c); void GetMute([MarshalAs(UnmanagedType.Bool)] out bool m); }
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("user32.dll")] static extern bool LockWorkStation();
+    [DllImport("powrprof.dll")] static extern bool SetSuspendState(bool hibernate, bool force, bool noWake);
     [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
     [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint f);
@@ -844,7 +907,7 @@ function End-Game {
     if ($script:powerWas) { [DPNative]::PowerBack($script:powerWas); $script:powerWas = ''; Send 'power' '' }
     Send 'game' $null
 }
-$dock = $false; $barHidden = $false; $nextDock = 0; $lastDock = $null; $dockErr = ''
+$shellUi = $false; $dock = $false; $barHidden = $false; $nextDock = 0; $lastDock = $null; $dockErr = ''
 $iconsShown = $true; $lastFg = ''; $nextNotif = 0; $nextFg = 0; $nextBin = 0; $lastBin = -2; $dragSeen = 0; $dragOn = $false; $nextVol = 0; $lastVol = ''; $mixer = $false; $nextMix = 0; $audioError = ''; $holding = $false
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $clock = [Diagnostics.Stopwatch]::StartNew(); $nextMedia = 0; $nextDesk = 0
@@ -892,6 +955,11 @@ try {
                         Send 'fps-grant' $ok
                     }
                     'dock' { $dock = $a[1] -eq '1'; $lastDock = $null; $nextDock = 0 }
+                    'winkey' { [DPNative]::WinKey($a[1] -eq '1', $OwnerPid) }
+                    'hot' { [DPNative]::Hot($a[1]) }
+                    'presses' { [DPNative]::WatchPress($a[1] -eq '1') }
+                    'lock' { [DPNative]::Lock() }
+                    'sleep' { [DPNative]::Sleep() }
                     'taskbar' { $barHidden = $a[1] -eq '0'; [DPNative]::Taskbar(-not $barHidden) }
                     'wfocus' { [DPNative]::Focus([long]$a[1]); $nextDock = 0 }
                     'wmin' { [DPNative]::Minimize([long]$a[1]); $nextDock = 0 }
@@ -980,6 +1048,7 @@ try {
             $nextFg = $now + 240
             $fg = [DPNative]::Foreground($OwnerPid)
             $d = [DPNative]::Note(); if ($d -and $notes -lt 60 -and $d -ne $lastNote) { $notes++; $lastNote = $d; Send 'log' ('pencere: ' + $d + ' durum=' + $fg) }
+            if ([DPNative]::ShellUi() -ne $shellUi) { $shellUi = -not $shellUi; Send 'shellui' $shellUi }
             if ($fg -and $fg -ne $lastFg) { $lastFg = $fg; Send 'fg' $fg }
         }
         if ($now -ge $nextBin) {

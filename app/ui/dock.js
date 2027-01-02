@@ -1,18 +1,19 @@
 'use strict';
 const dock = document.querySelector('#dock'), tip = document.querySelector('#tip'), menu = document.querySelector('#menu');
+const st = document.querySelector('#st') || el('div'), panel = document.querySelector('#panel'); st.id = 'st'; let panelOn = null;
 const SIZE = 48, CELL = 58, GROW = .46, REACH = 120;
 let items = [], nodes = new Map(), shown = false, over = false, mx = -1e4, raf = 0, last = 0, drag = null, menuOpen = false, scale = 1;
 
 // ---------- Çizim ----------
-const APPS = { id: '#apps', name: 'Uygulamalar' }, TASK = { id: '#task', name: 'Windows çubuğu' };
+const APPS = { id: '#apps', name: 'Uygulamalar' }, START = { id: '#start', name: 'Başlat' };
 function make(a) {
   const pic = el('div', 'p'), n = el('button', 'i', pic, el('i', 'd')); n.dataset.id = a.id; n.setAttribute('aria-label', a.name); n.grow = new Spring(0); n.grow.k = 420; n.grow.c = 34; n.grow.e = .002;
-  if (a.id === '#apps') pic.append(el('div', 'gl', ...Array.from({ length: 9 }, () => el('u')))); else if (a.id === '#task') pic.innerHTML = '<svg viewBox="0 0 24 24"><rect x="3.5" y="4.500" width="17" height="15" rx="2.500"/><path d="M3.500 15.500h17M7 17.500h.1M10 17.500h.1"/></svg>'; else pic.append(el('div', 'ph'));
+  if (a.id === '#apps') pic.append(el('div', 'gl', ...Array.from({ length: 9 }, () => el('u')))); else if (a.id === '#start') pic.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="10.800" cy="10.800" r="6.600"/><path d="M15.800 15.800 20.500 20.500"/></svg>'; else pic.append(el('div', 'ph'));
   n.onpointerdown = e => press(e, n); n.oncontextmenu = e => { e.preventDefault(); openMenu(n); }; n.onmouseenter = () => hover(n); return n;
 }
 function render() {
-  if (drag && drag.live) return; const list = [APPS, ...items.filter(i => i.pinned)], extra = items.filter(i => !i.pinned), old = new Map([...nodes].map(([k, n]) => [k, n.offsetLeft])); dock.querySelectorAll('.s').forEach(s => s.remove());
-  const want = [...list, ...(extra.length ? ['|'] : []), ...extra, '|', TASK], keep = new Set(want.filter(w => w !== '|').map(w => w.id));
+  if (drag && drag.live) return; const list = [START, APPS, ...items.filter(i => i.pinned)], extra = items.filter(i => !i.pinned), old = new Map([...nodes].map(([k, n]) => [k, n.offsetLeft])); dock.querySelectorAll('.s').forEach(s => s.remove());
+  const want = [...list, ...(extra.length ? ['|'] : []), ...extra, '|'], keep = new Set(want.filter(w => w !== '|').map(w => w.id));
   for (const [k, n] of nodes) if (!keep.has(k)) { nodes.delete(k); n.remove(); }
   let at = null;
   for (const w of want) {
@@ -23,7 +24,8 @@ function render() {
     }
     if ((at ? at.nextSibling : dock.firstChild) !== n) dock.insertBefore(n, at ? at.nextSibling : dock.firstChild); at = n;
   }
-  const full = [...nodes].length * CELL + 60; scale = Math.min(1, (innerWidth - 60) / (full + 150)); dock.style.zoom = scale;
+  if (at ? at.nextSibling !== st : dock.firstChild !== st) dock.append(st);
+  const full = [...nodes].length * CELL + 60 + st.offsetWidth; scale = Math.min(1, (innerWidth - 60) / (full + 150)); dock.style.zoom = scale;
   if (shown && !REDUCED) for (const [k, n] of nodes) { const d = (old.get(k) ?? n.offsetLeft) - n.offsetLeft; if (Math.abs(d) > 2 && Math.abs(d) < 400) n.animate({ transform: [`translateX(${d}px)`, 'none'] }, { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' }); }
   hit();
 }
@@ -43,15 +45,16 @@ function placeTip() { const r = tipFor.firstChild.getBoundingClientRect(), w = t
 function noTip() { tipFor = null; tip.classList.remove('on'); }
 
 // ---------- Göster / sakla ----------
-dp.on('dock-show', on => { shown = on; document.body.classList.toggle('show', on); if (!on) { noTip(); closeMenu(); } hit(); setTimeout(hit, 650); });
-dp.on('dock-hover', on => { over = on; if (!on) { mx = -1e4; noTip(); if (menuOpen) menuT = setTimeout(closeMenu, 500); } else clearTimeout(menuT); wake(); });
+dp.on('dock-show', on => { shown = on; document.body.classList.toggle('show', on); if (!on) { noTip(); closeMenu(); closePanel(); } hit(); setTimeout(hit, 650); });
+dp.on('dock-hover', on => { over = on; if (on) dp.send('dock-act', 'tools'); if (!on) { mx = -1e4; noTip(); if (menuOpen) menuT = setTimeout(closeMenu, 500); } else clearTimeout(menuT); wake(); });
 function hit() {
   const w = dock.offsetWidth * scale; let r = { x: (innerWidth - w) / 2 - 8, y: innerHeight - 92 * scale, w: w + 16, h: 92 }; if (over) { r.y -= 34; r.h += 34; }
-  if (menuOpen) { const m = menu.getBoundingClientRect(), x = Math.min(r.x, m.left - 10), y = m.top - 10; r = { x, y, w: Math.max(r.x + r.w, m.right + 10) - x, h: innerHeight - y }; } dp.send('dock-hit', r);
+  if (menuOpen) { const m = menu.getBoundingClientRect(), x = Math.min(r.x, m.left - 10), y = m.top - 10; r = { x, y, w: Math.max(r.x + r.w, m.right + 10) - x, h: innerHeight - y }; }
+  let more = null; if (panelOn) { const m = panel.getBoundingClientRect(), h = panel.offsetHeight; more = { x: m.left - 6, y: innerHeight - 92 * scale - 12 - h, w: panel.offsetWidth + 12, h: h + 20 }; } dp.send('dock-hit', r, more);
 }
 
 // ---------- Tıklama, sıralama ----------
-function press(e, n) { if (e.button) return; closeMenu(); drag = { n, x: e.clientX, live: false, dx: 0 }; n.setPointerCapture(e.pointerId); }
+function press(e, n) { if (e.button) return; closeMenu(); closePanel(); drag = { n, x: e.clientX, live: false, dx: 0 }; n.setPointerCapture(e.pointerId); }
 addEventListener('pointermove', e => {
   if (!drag) return; const d = drag, dx = (e.clientX - d.x) / scale; if (!d.live) { if (Math.abs(dx) < 7 || !d.n.item.pinned) return; d.live = true; d.n.classList.add('lift'); noTip(); }
   d.n.style.transform = `translateX(${dx - d.dx}px) translateY(-8px)`;
@@ -64,7 +67,7 @@ addEventListener('pointerup', e => {
 });
 addEventListener('pointercancel', () => { if (drag) { drag.n.style.transform = ''; drag.n.classList.remove('lift'); drag = null; } });
 function tap(n) {
-  const a = n.item; if (a.id === '#apps') return dp.send('apps-toggle'); if (a.id === '#task') return dp.send('dock-act', 'taskbar');
+  const a = n.item; if (a.id === '#apps') return dp.send('apps-toggle'); if (a.id === '#start') return dp.send('dock-act', 'start');
   if (!a.wins.length) { bounce(n); return dp.send('dock-act', 'launch', a.id); } if (a.wins.length > 1 && !a.wins.every(w => w.min)) return openMenu(n, true);
   const w = a.wins[0]; dp.send('dock-act', w.active && !w.min ? 'min' : 'focus', w.h);
 }
@@ -73,11 +76,11 @@ function bounce(n) { if (REDUCED || n.hop) return; n.hop = true; const g = 1 + n
 // ---------- Menü ----------
 let menuT; const line = (t, fn, red) => { const b = el('button', red ? 'red' : '', el('span', '', t)); b.onclick = () => { closeMenu(); fn(); }; return b; };
 function openMenu(n, only) {
-  const a = n.item; if (!a || a.id[0] === '#') return; clearTimeout(menuT); noTip(); menu.textContent = ''; for (const w of a.wins.slice(0, 9)) menu.append(line(w.title, () => dp.send('dock-act', 'focus', w.h)));
+  const a = n.item; if (!a || a.id[0] === '#') return; closePanel(); clearTimeout(menuT); noTip(); menu.textContent = ''; for (const w of a.wins.slice(0, 9)) menu.append(line(w.title, () => dp.send('dock-act', 'focus', w.h)));
   if (!only) { if (a.wins.length) menu.append(el('hr')); menu.append(line(a.wins.length ? 'Yeni pencere' : 'Aç', () => { bounce(n); dp.send('dock-act', 'launch', a.id); }), line(a.pinned ? 'Dock’tan kaldır' : 'Dock’a sabitle', () => dp.send('dock-pin', a.id, !a.pinned, a.name))); if (a.wins.length) menu.append(el('hr'), line(a.wins.length > 1 ? 'Tüm pencereleri kapat' : 'Kapat', () => { for (const w of a.wins) dp.send('dock-act', 'close', w.h); }, true)); }
   menuOpen = true; wake(); const r = n.getBoundingClientRect(), w = menu.offsetWidth; menu.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; menu.style.top = innerHeight - 92 * scale - menu.offsetHeight + 'px'; menu.style.visibility = 'visible';
   menu.animate(REDUCED ? { opacity: [0, 1] } : { opacity: [0, 1], transform: ['translateY(12px) scale(.86)', 'none'] }, { duration: 400, easing: springEasing(420, 32, .4) }); hit();
 }
 function closeMenu() { clearTimeout(menuT); if (!menuOpen) return; menuOpen = false; menu.style.visibility = 'hidden'; hit(); wake(); }
 addEventListener('pointerdown', e => { if (menuOpen && !menu.contains(e.target) && !e.target.closest('.i')) closeMenu(); }); addEventListener('contextmenu', e => e.preventDefault());
-render(); dp.send('dock-ready');
+
