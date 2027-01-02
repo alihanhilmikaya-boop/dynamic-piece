@@ -348,7 +348,8 @@ function onHelper(m) {
   }
   else if (m.type === 'drag') { if (island.isVisible()) island.webContents.send('file-drag', !!m.data); }
   else if (m.type === 'bin') { binCount = m.data; island.webContents.send('bin', binCount); }
-  else if (m.type === 'shot') setTimeout(clipShot, 350);
+  else if (m.type === 'shot') { clearTimeout(clipShotT); clipShotT = setTimeout(() => clipShot().catch(e => log('ekran görüntüsü', e.message)), 250); }
+  else if (m.type === 'shotsaved') { if (shotReply) shotReply(!!m.data); }
   else if (m.type === 'volume') { volume = m.data; island.webContents.send('volume', volume); if (dockWin) dockWin.webContents.send('volume', volume); }
   else if (m.type === 'game') gameChanged(m.data);
   else if (m.type === 'rctrl') { if (!keyLogged) { keyLogged = true; log('sag ctrl goruldu', foreground, !!game); } if (!game) return; if (m.data === 'hold') tell('toggle'); else { panelOn = !panelOn; syncPanel(); } }
@@ -673,15 +674,24 @@ function retireShot(tell) {
   }
   save(); sendShelf(); if (tell) sendShot();
 }
+let shotReply = null, clipShotT = null, lastShotSum = '';
+function saveShot(p) { // görüntüyü Windows'un kendi pano yolundan al
+  if (!helper) return Promise.resolve(false); return new Promise(done => { const t = setTimeout(() => { shotReply = null; log('ekran görüntüsü: yardımcı cevap vermedi'); done(false); }, 6000); shotReply = ok => { clearTimeout(t); shotReply = null; done(ok); }; tell('saveshot', p); });
+}
 async function clipShot() {
   if (Date.now() - lastFileShot < 3000) return;
-  for (const item of await clipboard.read().catch(() => [])) {
-    const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/') && t !== 'image/svg+xml'); if (!type) continue;
-    const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer())); if (img.isEmpty()) continue;
-    if (Date.now() - lastFileShot < 3000) return;
-    const p = path.join(dataDir(), 'shots', `Ekran görüntüsü ${stamp()}.png`); fs.writeFileSync(p, img.toPNG());
-    return newShot(p, true);
-  }
+  const p = path.join(dataDir(), 'shots', `Ekran görüntüsü ${stamp()}.png`); let ok = await saveShot(p) && fs.existsSync(p) && !nativeImage.createFromPath(p).isEmpty();
+  if (!ok) try {
+    for (const item of await clipboard.read()) {
+      const type = item.types.find(t => t === 'image/png') || item.types.find(t => t.startsWith('image/') && t !== 'image/svg+xml'); if (!type) continue;
+      const img = nativeImage.createFromBuffer(Buffer.from(await (await item.getType(type)).arrayBuffer())); if (img.isEmpty()) continue; fs.writeFileSync(p, img.toPNG()); ok = true; break;
+    }
+  } catch (e) { log('ekran görüntüsü', e.message); }
+  if (!ok) { fs.rm(p, { force: true }, () => {}); return log('ekran görüntüsü alınamadı'); }
+  // Aynı görüntü panoya iki kez düşebilir; dosya olarak da geldiyse onu kullan
+  const sum = crypto.createHash('md5').update(fs.readFileSync(p)).digest('hex'), again = sum === lastShotSum && store.shot && Date.now() - store.shot.at < 10000;
+  if (again && store.shot.path === p) return; if (again || Date.now() - lastFileShot < 3000) { fs.rm(p, { force: true }, () => {}); return; }
+  lastShotSum = sum; newShot(p, true);
 }
 const shotDirs = () => [path.join(app.getPath('pictures'), 'Screenshots'), path.join(app.getPath('pictures'), 'Ekran Görüntüleri'), path.join(app.getPath('videos'), 'Captures')];
 const watched = new Set();
@@ -918,5 +928,6 @@ ipcMain.on('update-install', () => updater.install());
 ipcMain.on('quit', () => app.quit());
 app.on('before-quit', () => { quitting = true; globalShortcut.unregisterAll(); startTool.sleep(); if (helper) { try { helper.stdin.end(); } catch {} } }); // yardımcı kapanırken masaüstü simgelerini geri getirir
 app.on('window-all-closed', () => app.quit());
+process.on('unhandledRejection', e => log('söz', (e && e.stack) || e));
 process.on('uncaughtException', e => log('main', e.stack || e));
 module.exports = { onHelper };

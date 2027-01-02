@@ -90,7 +90,7 @@ public static class DPNative
         {
             int k = Marshal.ReadInt32(l, 0), msg = w.ToInt32(); bool win = k == 0x5B || k == 0x5C, press = msg == 0x0100 || msg == 0x0104;
             if (press && win) { if (!winDown || !Down(k)) { winDown = true; winAlone = !Down(0x10) && !Down(0x11) && !Down(0x12); } }
-            else if (press) winAlone = false;
+            else if (press) { winAlone = false; if (k == 0x53 && Down(0x10) && (Down(0x5B) || Down(0x5C))) snapKey = Environment.TickCount; }
             else if (win && winDown)
             {
                 winDown = false;
@@ -220,7 +220,10 @@ public static class DPNative
     }
 
     // --- Ekran goruntusu: panoya yeni bir resim dustu ve onu bir ekran goruntusu araci koydu ---
-    static uint clipSeq; static bool clipInit; static int snapKey = int.MinValue / 2;
+    static uint clipSeq; static bool clipInit; static int snapKey = int.MinValue / 2; static string shotNote = "";
+    public static string ShotNote() { string n = shotNote; shotNote = ""; return n; }
+    // Ekran goruntusu tusuna basildi (PrtScn ya da Win+Shift+S): bir dakika icinde panoya dusen resim ekran goruntusudur
+    static bool Snapped() { return unchecked((uint)(Environment.TickCount - snapKey)) < 60000; }
     public static bool NewShot(int ownerPid)
     {
         if ((GetAsyncKeyState(0x2C) & 0x8001) != 0) snapKey = Environment.TickCount;
@@ -228,13 +231,15 @@ public static class DPNative
         if (!clipInit) { clipInit = true; clipSeq = s; return false; }
         if (s == clipSeq) return false;
         clipSeq = s;
-        if (!IsClipboardFormatAvailable(2) && !IsClipboardFormatAvailable(8)) return false;
+        if (!IsClipboardFormatAvailable(2) && !IsClipboardFormatAvailable(8) && !IsClipboardFormatAvailable(17) && !IsClipboardFormatAvailable(RegisterClipboardFormat("PNG"))) return false;
         uint pid = 0; IntPtr o = GetClipboardOwner(); if (o != IntPtr.Zero) GetWindowThreadProcessId(o, out pid);
         if (pid == (uint)ownerPid) return false;
-        string n = pid == 0 ? "" : (Path.GetFileNameWithoutExtension(ExePath(pid)) ?? "").ToLowerInvariant();
-        foreach (string k in new string[] { "snippingtool", "screenclippinghost", "screensketch", "shellexperiencehost", "sharex", "lightshot", "greenshot", "gamebar", "nvidia overlay" }) if (n == k) return true;
-        bool html = IsClipboardFormatAvailable(RegisterClipboardFormat("HTML Format"));
-        return !html && (n == "" || n == "explorer" || unchecked(Environment.TickCount - snapKey) < 4000);
+        string n = pid == 0 ? "" : (Path.GetFileNameWithoutExtension(NameOrPath(pid)) ?? "").ToLowerInvariant();
+        bool html = IsClipboardFormatAvailable(RegisterClipboardFormat("HTML Format")), key = Snapped(), ok = key && !html;
+        foreach (string k in new string[] { "snippingtool", "screenclippinghost", "screensketch", "shellexperiencehost", "sharex", "lightshot", "greenshot", "gamebar", "nvidia overlay" }) if (n == k) ok = true;
+        if (!html) foreach (string k in new string[] { "", "explorer", "svchost", "runtimebroker", "applicationframehost", "textinputhost", "dwm", "csrss", "searchapp", "startmenuexperiencehost", "backgroundtaskhost", "sihost" }) if (n == k) ok = true;
+        shotNote = "panoda resim: sahip=" + n + " tus=" + key + " html=" + html + " kabul=" + ok; if (ok) snapKey = Environment.TickCount - 70000;
+        return ok;
     }
 
     static string ExePath(uint pid)
@@ -794,6 +799,22 @@ function Update-Media {
     }
 }
 
+# Panodaki resmi dosyaya yaz. Alinti araci pano verisini gec hazirlayabilir, o yuzden birkac kez dene.
+function Save-Shot([string]$path) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $why = 'panoda resim yok'
+    for ($n = 0; $n -lt 12; $n++) {
+        try {
+            $img = [System.Windows.Forms.Clipboard]::GetImage()
+            if ($null -ne $img) { try { $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }; return 'ok' }
+            $d = [System.Windows.Forms.Clipboard]::GetDataObject()
+            if ($null -ne $d -and $d.GetDataPresent('PNG')) { $s = $d.GetData('PNG'); if ($s -is [IO.Stream] -and $s.Length -gt 60) { $f = [IO.File]::Create($path); try { $s.Position = 0; $s.CopyTo($f) } finally { $f.Close() }; return 'ok png' } }
+        } catch { $why = "$_" }
+        Start-Sleep -Milliseconds 120
+    }
+    $why
+}
+
 # Az once atilan dosyayi cop kovasindan eski yerine dondur
 function Restore-Item2([string]$path) {
     $dir = [IO.Path]::GetDirectoryName($path); $full = [IO.Path]::GetFileName($path)
@@ -981,6 +1002,7 @@ try {
                         [void]$files.Add($a[1])
                         [System.Windows.Clipboard]::SetFileDropList($files)
                     }
+                    'saveshot' { $r = Save-Shot $a[1]; if ($r -notlike 'ok*') { Send 'log' ('ekran goruntusu: ' + $r) }; Send 'shotsaved' ($r -like 'ok*') }
                     'emptybin' { [DPNative]::EmptyBin() }
                     'restore' {
                         $ok = $false
@@ -1033,6 +1055,7 @@ try {
             try { Update-Notifs } catch { if ("$($_.Exception.GetType().Name)" -ne $notifErr) { $notifErr = "$($_.Exception.GetType().Name)"; Set-NotifState 'error'; Send 'log' ("bildirim: " + $_) } }
         }
         if ([DPNative]::NewShot($OwnerPid)) { Send 'shot' $true }
+        $d = [DPNative]::ShotNote(); if ($d) { Send 'log' $d }
         if ($now -ge $nextVol) {
             $nextVol = $now + $(if ($mixer) { 450 } elseif ($lastFg -eq 'full') { 5000 } else { 1200 })
             try {
